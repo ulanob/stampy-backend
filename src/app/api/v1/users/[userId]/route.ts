@@ -1,42 +1,41 @@
-import { userService } from '@/src/composition';
-import { UpdateUserInput } from '@/src/models/user.model';
+import { requireSelf, userService } from '@/src/composition';
+import { toUserResponse, UpdateUserInput } from '@/src/models/user.model';
 import { NextResponse } from 'next/server';
 import { handleRouteError } from '@/src/utils/validators';
 
-export async function GET(_request: Request, { params }: { params: Promise<{ userId: string }> }) {
+type Ctx = { params: Promise<{ userId: string }> };
+
+export async function GET(request: Request, { params }: Ctx) {
   try {
     const { userId } = await params;
+    const user = await requireSelf(request, userId);
 
-    const user = await userService.getUserByID(userId);
-
-    return NextResponse.json(user, { status: 200 });
+    return NextResponse.json(toUserResponse(user), { status: 200 });
   } catch (error) {
     return handleRouteError(error, 'GET /api/v1/users/[userId]');
   }
 }
 
-export async function PATCH(request: Request, { params }: { params: Promise<{ userId: string }> }) {
+export async function PATCH(request: Request, { params }: Ctx) {
   try {
     const { userId } = await params;
+    const user = await requireSelf(request, userId);
 
-    const updates: Partial<UpdateUserInput> = await request.json();
+    const updates: UpdateUserInput = await request.json();
+    const updated = await userService.updateUserByID(user.id, updates);
 
-    const updatedUser = await userService.updateUserByID(userId, updates);
-
-    return NextResponse.json(updatedUser, { status: 200 });
+    return NextResponse.json(toUserResponse(updated), { status: 200 });
   } catch (error) {
     return handleRouteError(error, 'PATCH /api/v1/users/[userId]');
   }
 }
 
-export async function DELETE(
-  _request: Request,
-  { params }: { params: Promise<{ userId: string }> },
-) {
+export async function DELETE(request: Request, { params }: Ctx) {
   try {
     const { userId } = await params;
+    const user = await requireSelf(request, userId);
 
-    await userService.deleteUserByID(userId);
+    await userService.deleteUserByID(user.id);
 
     return new NextResponse(null, { status: 204 });
   } catch (error) {
