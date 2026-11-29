@@ -126,6 +126,7 @@ describe('gift-cards routes', () => {
     // for an event on the same card, not a full duplicate card creation.
     const response = await request(BASE_URL)
       .post(`/api/v1/gift-cards/${first.body.id}/gift-card-events`)
+      .set(auth)
       .send({
         user_id: TEST_IDS.user1,
         location_id: null,
