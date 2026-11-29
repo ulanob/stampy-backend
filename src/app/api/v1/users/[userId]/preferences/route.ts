@@ -1,36 +1,39 @@
-import { userNotificationPreferencesService } from '@/src/composition';
+import { requireSelf, userNotificationPreferencesService } from '@/src/composition';
 import { UpdateUserNotificationPreferencesInput } from '@/src/models/user-notification-preferences.model';
 import { NextResponse } from 'next/server';
-import { validateUUID, handleRouteError } from '@/src/utils/validators';
+import { handleRouteError } from '@/src/utils/validators';
 
-export async function GET(_request: Request, { params }: { params: Promise<{ userId: string }> }) {
+type Ctx = { params: Promise<{ userId: string }> };
+
+export async function GET(request: Request, { params }: Ctx) {
   try {
     const { userId } = await params;
-    validateUUID(userId.trim());
+    const user = await requireSelf(request, userId);
 
-    const userNotificationPreferences =
-      await userNotificationPreferencesService.getUserNotificationPreferencesByUserID(userId);
+    const prefs = await userNotificationPreferencesService.getUserNotificationPreferencesByUserID(
+      user.id,
+    );
 
-    return NextResponse.json(userNotificationPreferences, { status: 200 });
+    return NextResponse.json(prefs, { status: 200 });
   } catch (error) {
     return handleRouteError(error, 'GET /api/v1/users/[userId]/preferences');
   }
 }
 
-export async function PATCH(request: Request, { params }: { params: Promise<{ userId: string }> }) {
+export async function PATCH(request: Request, { params }: Ctx) {
   try {
     const { userId } = await params;
-    validateUUID(userId.trim());
+    const user = await requireSelf(request, userId);
 
     const updates: UpdateUserNotificationPreferencesInput = await request.json();
 
-    const updatedUserNotificationPreferences =
+    const updated =
       await userNotificationPreferencesService.updateUserNotificationPreferencesByUserID(
-        userId,
+        user.id,
         updates,
       );
 
-    return NextResponse.json(updatedUserNotificationPreferences, { status: 200 });
+    return NextResponse.json(updated, { status: 200 });
   } catch (error) {
     return handleRouteError(error, 'PATCH /api/v1/users/[userId]/preferences');
   }

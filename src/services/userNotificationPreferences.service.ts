@@ -61,16 +61,29 @@ export function createUserNotificationPreferencesService(
     ): Promise<UserNotificationPreferences> {
       validateUUID(user_id);
 
-      // check updates exist, arent aren't undefined
-      const definedUpdates = Object.entries(updates).filter(([, v]) => v !== undefined);
-      if (definedUpdates.length === 0) {
+      if (updates === null || typeof updates !== 'object')
+        throw new ValidationError('Invalid body');
+
+      // Allowlist: the DAO builds SQL column names from the object's keys, so only known, client-settable fields may reach it.
+      const safeUpdates: UpdateUserNotificationPreferencesInput = {
+        notifications_enabled: updates.notifications_enabled,
+        quiet_hours_start: updates.quiet_hours_start,
+        quiet_hours_end: updates.quiet_hours_end,
+        general_notification_window_start: updates.general_notification_window_start,
+        general_notification_window_end: updates.general_notification_window_end,
+        notify_window_days: updates.notify_window_days,
+        daily_notification_cap: updates.daily_notification_cap,
+      };
+
+      // Check safeUpdates, not updates: a body of only unknown keys must be rejected too.
+      if (Object.values(safeUpdates).every((v) => v === undefined)) {
         throw new ValidationError('No fields to update');
       }
 
       const updatedUserNotificationPreferences =
         await userNotificationPreferencesDAO.updateUserNotificationPreferencesByUserID(
           user_id,
-          updates,
+          safeUpdates,
         );
 
       if (!updatedUserNotificationPreferences) {
