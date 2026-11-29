@@ -19,7 +19,7 @@ afterAll(async () => {
 });
 
 function createGiftCard(payload: Partial<CreateGiftCardRequestBody>) {
-  return request(BASE_URL).post('/api/v1/gift-cards').send(payload);
+  return request(BASE_URL).post('/api/v1/gift-cards').set(auth).send(payload);
 }
 
 async function insertOtherUsersGiftCard() {
@@ -54,16 +54,6 @@ describe('gift-cards routes', () => {
     );
   });
 
-  test('POST rejects missing required field', async () => {
-    const response = await createGiftCard({
-      business_id: TEST_IDS.business1,
-      amount: 30.0,
-      request_id: crypto.randomUUID(),
-    }).expect(400);
-
-    expect(response.body.error).toBeDefined();
-  });
-
   test('POST rejects a zero or negative starting amount', async () => {
     for (const amount of [0, -10]) {
       const response = await createGiftCard({
@@ -78,14 +68,35 @@ describe('gift-cards routes', () => {
     }
   });
 
-  test('POST returns 404 for a non-existent user', async () => {
-    await createGiftCard({
+  test('POST returns 401 without a token', async () => {
+    await request(BASE_URL)
+      .post('/api/v1/gift-cards')
+      .send({
+        business_id: TEST_IDS.business1,
+        amount: 30,
+        currency: 'CAD',
+        request_id: crypto.randomUUID(),
+      })
+      .expect(401);
+  });
+
+  test('POST ignores user_id in the body and uses the token user', async () => {
+    const res = await createGiftCard({
       user_id: TEST_IDS.userNonExistent,
       business_id: TEST_IDS.business1,
-      amount: 30.0,
+      amount: 30,
       currency: 'CAD',
       request_id: crypto.randomUUID(),
-    }).expect(404);
+    }).expect(201);
+    expect(res.body.user_id).toBe(TEST_IDS.user1);
+  });
+
+  test('POST rejects a missing amount', async () => {
+    await createGiftCard({
+      business_id: TEST_IDS.business1,
+      currency: 'CAD',
+      request_id: crypto.randomUUID(),
+    }).expect(400);
   });
 
   test('POST returns 404 for a non-existent business', async () => {
