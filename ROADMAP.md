@@ -62,9 +62,14 @@ Branches: `feat/auth-jwt` first, then one branch per remaining step.
 - [x] **`requireAuth(request)` helper + `GET /api/v1/me`:** bearer parse, verify, get-or-create user, trimmed `UserResponse` (no `auth_provider_id`). Applied to `/me` only.
 - [x] **Authenticated integration tests:** `authHeader()` in `src/__tests__/helpers/auth.ts` signs in a dedicated Cognito test user (`USER_PASSWORD_AUTH`) and caches the access token per test file. `testSeed` gives `user1` that user's `sub` as `auth_provider_id`.
 - [ ] **Take `user_id` from the token, not the request body**, and scope every resource to the authenticated user. One commit per slice:
-  - [ ] `POST /locations/:id/check-in` (newest route, clearest need)
-  - [ ] `/users/:userId/...` routes (also fixes the `auth_provider_id` exposure)
+  - [x] `POST /locations/:id/check-in` (user from `requireAuth`, body `user_id` ignored)
+  - [x] `/users/:userId/...` routes (`requireSelf`, `toUserResponse`, preferences PATCH allowlisted)
   - [ ] Cards and events, then notifications
+    - [x] `/stamp-cards/:id` and `/users/:userId/stamp-cards/:cardId` (ownership in the service)
+    - [ ] `POST /stamp-cards` (user from the token)
+    - [ ] Gift cards: `/gift-cards/:id`, then `POST /gift-cards`
+    - [ ] Notifications: `GET /notifications/:id` and `POST /notifications/:id/read`
+    - [ ] Card events routes (`user_id` from the token, card ownership check)
   - [ ] Businesses and locations: decide explicitly whether they're public or admin-only
 - [ ] **Google federated login:** Google identity provider on the pool, plus a pre-sign-up Lambda that links a federated identity to an existing email/password user.
 
@@ -79,15 +84,18 @@ Branches: `feat/auth-jwt` first, then one branch per remaining step.
 - API responses about a user go through `toUserResponse` (allowlist), so internal fields don't leak by default.
 - Apple login is not in this phase. It waits for the Apple Developer account in Phase 4.
 - Integration tests use a real Cognito token, not a fake verifier, so the real verification path (JWKS, client ID, token use) is exercised. The `TEST_COGNITO_*` values live only in `.env.test`.
+- Scoping rules: `/users/:userId/...` returns 401 without a token and 403 for a different user (the compare happens before any lookup, so a real user and a made-up UUID look the same). Routes addressed by resource ID return 404 for "not yours", checked in the service, so IDs can't be probed. Create routes take `user_id` from the token.
+- Ownership runs before state checks (e.g. already-deleted), so a non-owner can't learn anything about someone else's card.
 
 **Backlog (from this phase)**
 
-- Apply `toUserResponse` to existing `/users` routes (they still return `auth_provider_id` and are unauthenticated).
+- Lock down or remove `GET /users` and `POST /users`: both are public, and the list returns raw rows (`auth_provider_id`, `email`). Apply `toUserResponse`.
+- `PATCH {}` returns a 500 on users, stamp cards and gift cards (the DAO throws a plain `Error`). Add a `ValidationError` check in each service.
+- Scope the event `request_id` idempotency lookup by `user_id`, so one user can't be handed another user's event.
+- Second Cognito test user: DELETE `/users/:userId` success path, the soft-deleted 403 test, and cross-user data isolation tests.
 - `WWW-Authenticate: Bearer` header on 401 responses.
-- 403 integration test (soft-deleted user): now possible with a second Cognito test user whose row is soft-deleted.
 - `getOrCreateUserByAuthId` uses a placeholder `timezone: 'UTC'` and skips `validateTimezone`.
 - `cognitoConfig` evaluates at import time. If `next build` fails on missing env vars, switch to a lazy `getCognitoConfig()`.
-- `updateUserByID` with all-undefined updates surfaces a plain `Error` as a 500, not a 400.
 - `lib/db.ts` still reads `process.env` directly (move it into config).
 - Unify `seed.ts` (dev) and `testSeed.ts` into one seed. `seed()` also swallows errors, so it exits 0 on failure.
 - No CI yet. Run `npm run check` (format, typecheck, lint, tests) before each commit.
