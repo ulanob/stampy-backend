@@ -19,7 +19,7 @@ afterAll(async () => {
 });
 
 function createCard(payload: Partial<CreateStampCardInput>) {
-  return request(BASE_URL).post('/api/v1/stamp-cards').send(payload);
+  return request(BASE_URL).post('/api/v1/stamp-cards').set(auth).send(payload);
 }
 
 async function insertOtherUsersCard() {
@@ -40,7 +40,9 @@ describe('stamp-cards routes', () => {
       user_id: TEST_IDS.user1,
       business_id: TEST_IDS.business1,
       stamps_needed: 10,
-    }).expect(201);
+    })
+      .set(auth)
+      .expect(201);
     expect(response.body).toEqual(
       expect.objectContaining({
         user_id: TEST_IDS.user1,
@@ -50,26 +52,33 @@ describe('stamp-cards routes', () => {
       }),
     );
   });
-  test('POST rejects missing required field', async () => {
-    const response = await createCard({
-      business_id: TEST_IDS.business1,
-      stamps_needed: 10,
-    }).expect(400);
-    expect(response.body.error).toBeDefined();
+  test('POST returns 401 without a token', async () => {
+    await request(BASE_URL)
+      .post('/api/v1/stamp-cards')
+      .send({ business_id: TEST_IDS.business1, stamps_needed: 10 })
+      .expect(401);
   });
-  test('POST returns 404 for a non-existent user', async () => {
-    await createCard({
+
+  test('POST ignores user_id in the body and uses the token user', async () => {
+    const res = await createCard({
       user_id: TEST_IDS.userNonExistent,
       business_id: TEST_IDS.business1,
       stamps_needed: 10,
-    }).expect(404);
+    }).expect(201);
+    expect(res.body.user_id).toBe(TEST_IDS.user1);
+  });
+
+  test('POST rejects a missing stamps_needed', async () => {
+    await createCard({ business_id: TEST_IDS.business1 }).expect(400);
   });
   test('POST returns 404 for a non-existent business', async () => {
     await createCard({
       user_id: TEST_IDS.user1,
       business_id: TEST_IDS.businessNonExistent,
       stamps_needed: 10,
-    }).expect(404);
+    })
+      .set(auth)
+      .expect(404);
   });
   test('GET /:id returns a stamp card', async () => {
     const response = await request(BASE_URL)
@@ -165,7 +174,9 @@ describe('stamp-cards routes', () => {
       user_id: TEST_IDS.user1,
       business_id: TEST_IDS.business1,
       stamps_needed: 5,
-    }).expect(201);
+    })
+      .set(auth)
+      .expect(201);
     await request(BASE_URL).delete(`/api/v1/stamp-cards/${created.body.id}`).set(auth).expect(204);
     await request(BASE_URL).get(`/api/v1/stamp-cards/${created.body.id}`).set(auth).expect(404);
   });
@@ -174,7 +185,9 @@ describe('stamp-cards routes', () => {
       user_id: TEST_IDS.user1,
       business_id: TEST_IDS.business1,
       stamps_needed: 5,
-    }).expect(201);
+    })
+      .set(auth)
+      .expect(201);
     await request(BASE_URL).delete(`/api/v1/stamp-cards/${created.body.id}`).set(auth).expect(204);
     const response = await request(BASE_URL)
       .delete(`/api/v1/stamp-cards/${created.body.id}`)
