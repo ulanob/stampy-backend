@@ -66,8 +66,8 @@ Branches: `feat/auth-jwt` first, then one branch per remaining step.
   - [x] `/users/:userId/...` routes (`requireSelf`, `toUserResponse`, preferences PATCH allowlisted)
   - [ ] Cards and events, then notifications
     - [x] `/stamp-cards/:id` and `/users/:userId/stamp-cards/:cardId` (ownership in the service)
-    - [ ] `POST /stamp-cards` (user from the token)
-    - [ ] Gift cards: `/gift-cards/:id`, then `POST /gift-cards`
+    - [x] `POST /stamp-cards` (user from the token)
+    - [x] Gift cards: `/gift-cards/:id`, then `POST /gift-cards`
     - [ ] Notifications: `GET /notifications/:id` and `POST /notifications/:id/read`
     - [ ] Card events routes (`user_id` from the token, card ownership check)
   - [ ] Businesses and locations: decide explicitly whether they're public or admin-only
