@@ -1,13 +1,13 @@
-import { stampCardService } from '@/src/composition';
-import { validateUUID, handleRouteError } from '@/src/utils/validators';
+import { requireSelf, stampCardService } from '@/src/composition';
+import { handleRouteError } from '@/src/utils/validators';
 import { NextResponse } from 'next/server';
 
-export async function GET(_request: Request, { params }: { params: Promise<{ userId: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ userId: string }> }) {
   try {
     const { userId } = await params;
-    validateUUID(userId.trim());
+    const user = await requireSelf(request, userId);
 
-    const stampCards = await stampCardService.getAllStampCardsByUserId(userId);
+    const stampCards = await stampCardService.getAllStampCardsByUserId(user.id);
 
     return NextResponse.json(stampCards, { status: 200 });
   } catch (error) {

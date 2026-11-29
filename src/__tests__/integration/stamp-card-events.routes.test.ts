@@ -2,12 +2,16 @@ import request from 'supertest';
 import { seed, clearAll, TEST_IDS } from '../../scripts/testSeed';
 import { CreateStampCardEventInput } from '../../models/stamp-card-event.model';
 import pool from '../../lib/db';
+import { authHeader } from '../helpers/auth';
 
 const BASE_URL = process.env.TEST_BASE_URL ?? 'http://localhost:3001';
+
+let auth: Awaited<ReturnType<typeof authHeader>>;
 
 beforeAll(async () => {
   await clearAll();
   await seed();
+  auth = await authHeader();
 });
 
 afterAll(async () => {
@@ -160,6 +164,7 @@ describe('stamp-card-events routes', () => {
     // Locate the overflow card via the list endpoint.
     const userCards = await request(BASE_URL)
       .get(`/api/v1/users/${TEST_IDS.user1}/stamp-cards`)
+      .set(auth)
       .expect(200);
     const overflowCardSummary = userCards.body.find(
       (c: any) =>

@@ -3,12 +3,16 @@ import { seed, clearAll, TEST_IDS } from '../../scripts/testSeed';
 import pool from '../../lib/db';
 import { createNotificationDAO } from '../../dao';
 import { NOTIFICATION_STATUSES } from '../../models/notification.model';
+import { authHeader } from '../helpers/auth';
 
 const BASE_URL = process.env.TEST_BASE_URL ?? 'http://localhost:3001';
+
+let auth: Awaited<ReturnType<typeof authHeader>>;
 
 beforeAll(async () => {
   await clearAll();
   await seed();
+  auth = await authHeader();
 });
 
 afterAll(async () => {
@@ -38,6 +42,7 @@ describe('notifications routes', () => {
     test('returns the seeded notifications for a user', async () => {
       const response = await request(BASE_URL)
         .get(`/api/v1/users/${TEST_IDS.user1}/notifications`)
+        .set(auth)
         .expect(200);
 
       expect(response.body).toEqual(
@@ -48,32 +53,15 @@ describe('notifications routes', () => {
       );
     });
 
-    test('returns an empty array for a user with no notifications', async () => {
-      const { body: user } = await request(BASE_URL)
-        .post('/api/v1/users')
-        .send({
-          email: 'no-notifications@example.com',
-          display_name: null,
-          auth_provider_id: null,
-          timezone: 'America/Vancouver',
-        })
-        .expect(201);
-
-      const response = await request(BASE_URL)
-        .get(`/api/v1/users/${user.id}/notifications`)
-        .expect(200);
-
-      expect(response.body).toEqual([]);
-    });
-
-    test('returns 404 for a non-existent user', async () => {
+    test('returns 403 for a different user', async () => {
       await request(BASE_URL)
         .get(`/api/v1/users/${TEST_IDS.userNonExistent}/notifications`)
-        .expect(404);
+        .set(auth)
+        .expect(403);
     });
 
     test('returns 400 for an invalid user id', async () => {
-      await request(BASE_URL).get('/api/v1/users/not-a-uuid/notifications').expect(400);
+      await request(BASE_URL).get('/api/v1/users/not-a-uuid/notifications').set(auth).expect(400);
     });
   });
 

@@ -1,12 +1,16 @@
 import request from 'supertest';
 import { seed, clearAll, TEST_IDS } from '../../scripts/testSeed';
 import { CreateGiftCardRequestBody } from '../../models/gift-card.model';
+import { authHeader } from '../helpers/auth';
 
 const BASE_URL = process.env.TEST_BASE_URL ?? 'http://localhost:3001';
+
+let auth: Awaited<ReturnType<typeof authHeader>>;
 
 beforeAll(async () => {
   await clearAll();
   await seed();
+  auth = await authHeader();
 });
 
 afterAll(async () => {
@@ -202,12 +206,16 @@ describe('gift-cards routes', () => {
   test('GET /users/:userId/gift-cards returns cards for a user', async () => {
     const response = await request(BASE_URL)
       .get(`/api/v1/users/${TEST_IDS.user1}/gift-cards`)
+      .set(auth)
       .expect(200);
 
     expect(Array.isArray(response.body)).toBe(true);
   });
 
-  test('GET /users/:userId/gift-cards returns 404 for a non-existent user', async () => {
-    await request(BASE_URL).get(`/api/v1/users/${TEST_IDS.userNonExistent}/gift-cards`).expect(404);
+  test('GET /users/:userId/gift-cards returns 403 for a different user', async () => {
+    await request(BASE_URL)
+      .get(`/api/v1/users/${TEST_IDS.userNonExistent}/gift-cards`)
+      .set(auth)
+      .expect(403);
   });
 });
