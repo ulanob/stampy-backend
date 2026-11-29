@@ -45,6 +45,7 @@ describe('stamp-card-events routes', () => {
 
     const cardCheck = await request(BASE_URL)
       .get(`/api/v1/stamp-cards/${TEST_IDS.stampCard1}`)
+      .set(auth)
       .expect(200);
     expect(cardCheck.body.stamps_acquired).toBe(3);
   });
@@ -99,6 +100,7 @@ describe('stamp-card-events routes', () => {
   test('GET returns events for a stamp card', async () => {
     const response = await request(BASE_URL)
       .get(`/api/v1/stamp-cards/${TEST_IDS.stampCard1}/stamp-card-events`)
+      .set(auth)
       .expect(200);
 
     expect(Array.isArray(response.body)).toBe(true);
@@ -118,6 +120,7 @@ describe('stamp-card-events routes', () => {
 
     const response = await request(BASE_URL)
       .get(`/api/v1/stamp-cards/${TEST_IDS.stampCard1}/stamp-card-events?request_id=${requestId}`)
+      .set(auth)
       .expect(200);
 
     expect(response.body.id).toBe(created.body.id);
@@ -128,6 +131,7 @@ describe('stamp-card-events routes', () => {
       .get(
         `/api/v1/stamp-cards/${TEST_IDS.stampCard1}/stamp-card-events?request_id=${crypto.randomUUID()}`,
       )
+      .set(auth)
       .expect(404);
   });
 
@@ -157,6 +161,7 @@ describe('stamp-card-events routes', () => {
     // purely from its own event log.
     const originalCardCheck = await request(BASE_URL)
       .get(`/api/v1/stamp-cards/${TEST_IDS.stampCard2}`)
+      .set(auth)
       .expect(200);
     expect(originalCardCheck.body.stamps_acquired).toBe(8);
     expect(originalCardCheck.body.status).toBe('completed');
@@ -182,6 +187,7 @@ describe('stamp-card-events routes', () => {
     // from stampCard2 or any other card sharing the JOIN.
     const overflowCardDirect = await request(BASE_URL)
       .get(`/api/v1/stamp-cards/${overflowCardSummary.id}`)
+      .set(auth)
       .expect(200);
     expect(overflowCardDirect.body.stamps_acquired).toBe(4);
   });

@@ -13,6 +13,7 @@ describe('stampCardService', () => {
   const validUserId = 'a1b2c3d4-0000-0000-0000-000000000005';
   const validBusinessId = 'a1b2c3d4-0000-0000-0000-000000000001';
   const validCardId = 'a1b2c3d4-0000-0000-0000-000000000006';
+  const otherUserId = 'a1b2c3d4-0000-0000-0000-000000000099';
 
   const baseCard = {
     id: validCardId,
@@ -169,7 +170,7 @@ describe('stampCardService', () => {
   describe('getStampCardByID', () => {
     it('returns the card when found', async () => {
       const service = createStampCardService(stampCardDAO, userDAO, businessDAO, mockPool as Pool);
-      const result = await service.getStampCardByID(validCardId);
+      const result = await service.getStampCardByID(validCardId, validUserId);
       expect(result).toEqual(baseCard);
     });
 
@@ -177,14 +178,16 @@ describe('stampCardService', () => {
       (stampCardDAO.getStampCardByID as any).mockResolvedValue(null);
       const service = createStampCardService(stampCardDAO, userDAO, businessDAO, mockPool as Pool);
 
-      await expect(service.getStampCardByID(validCardId)).rejects.toThrow(NotFoundError);
+      await expect(service.getStampCardByID(validCardId, validUserId)).rejects.toThrow(
+        NotFoundError,
+      );
     });
   });
 
   describe('updateStampCardByID', () => {
     it('returns the updated card', async () => {
       const service = createStampCardService(stampCardDAO, userDAO, businessDAO, mockPool as Pool);
-      const result = await service.updateStampCardByID(validCardId, {
+      const result = await service.updateStampCardByID(validCardId, validUserId, {
         nickname: 'New name',
       } as any);
       expect(result).toEqual(baseCard);
@@ -195,12 +198,12 @@ describe('stampCardService', () => {
       const service = createStampCardService(stampCardDAO, userDAO, businessDAO, mockPool as Pool);
 
       await expect(
-        service.updateStampCardByID(validCardId, { nickname: 'New name' } as any),
+        service.updateStampCardByID(validCardId, validUserId, { nickname: 'New name' } as any),
       ).rejects.toThrow(NotFoundError);
     });
     it('strips stamps_needed, status and notification_time_sent from the update — safeUpdates only forwards a fixed allowlist', async () => {
       const service = createStampCardService(stampCardDAO, userDAO, businessDAO, mockPool as Pool);
-      await service.updateStampCardByID(validCardId, {
+      await service.updateStampCardByID(validCardId, validUserId, {
         nickname: 'New name',
         stamps_needed: 999,
         status: 'cancelled',
@@ -217,7 +220,7 @@ describe('stampCardService', () => {
   describe('deleteStampCardByID', () => {
     it('deletes an active card', async () => {
       const service = createStampCardService(stampCardDAO, userDAO, businessDAO, mockPool as Pool);
-      await service.deleteStampCardByID(validCardId);
+      await service.deleteStampCardByID(validCardId, validUserId);
       expect(stampCardDAO.deleteStampCardByID).toHaveBeenCalledWith(validCardId);
     });
 
@@ -225,14 +228,68 @@ describe('stampCardService', () => {
       (stampCardDAO.getStampCardByID as any).mockResolvedValue(null);
       const service = createStampCardService(stampCardDAO, userDAO, businessDAO, mockPool as Pool);
 
-      await expect(service.deleteStampCardByID(validCardId)).rejects.toThrow(NotFoundError);
+      await expect(service.deleteStampCardByID(validCardId, validUserId)).rejects.toThrow(
+        NotFoundError,
+      );
     });
 
     it('throws ValidationError when the card is already deleted', async () => {
       (stampCardDAO.getStampCardByID as any).mockResolvedValue({ ...baseCard, deleted: true });
       const service = createStampCardService(stampCardDAO, userDAO, businessDAO, mockPool as Pool);
 
-      await expect(service.deleteStampCardByID(validCardId)).rejects.toThrow(ValidationError);
+      await expect(service.deleteStampCardByID(validCardId, validUserId)).rejects.toThrow(
+        ValidationError,
+      );
+    });
+  });
+
+  describe('getStampCardByID', () => {
+    it('throws NotFoundError when the card belongs to another user', async () => {
+      const service = createStampCardService(stampCardDAO, userDAO, businessDAO, mockPool as Pool);
+      await expect(service.getStampCardByID(validCardId, otherUserId)).rejects.toThrow(
+        NotFoundError,
+      );
+    });
+
+    it('gives the same message for a missing card and a card owned by someone else', async () => {
+      const service = createStampCardService(stampCardDAO, userDAO, businessDAO, mockPool as Pool);
+
+      const notYours = await service.getStampCardByID(validCardId, otherUserId).catch((e) => e);
+      (stampCardDAO.getStampCardByID as any).mockResolvedValue(null);
+      const missing = await service.getStampCardByID(validCardId, validUserId).catch((e) => e);
+
+      expect(notYours.message).toBe(missing.message);
+    });
+  });
+
+  describe('updateStampCardByID ownership', () => {
+    it("does not update another user's card", async () => {
+      const service = createStampCardService(stampCardDAO, userDAO, businessDAO, mockPool as Pool);
+
+      await expect(
+        service.updateStampCardByID(validCardId, otherUserId, { nickname: 'x' }),
+      ).rejects.toThrow(NotFoundError);
+      expect(stampCardDAO.updateStampCardByID).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('deleteStampCardByID ownership', () => {
+    it("does not delete another user's card", async () => {
+      const service = createStampCardService(stampCardDAO, userDAO, businessDAO, mockPool as Pool);
+
+      await expect(service.deleteStampCardByID(validCardId, otherUserId)).rejects.toThrow(
+        NotFoundError,
+      );
+      expect(stampCardDAO.deleteStampCardByID).not.toHaveBeenCalled();
+    });
+
+    it("returns NotFound, not 'already deleted', for another user's deleted card", async () => {
+      (stampCardDAO.getStampCardByID as any).mockResolvedValue({ ...baseCard, deleted: true });
+      const service = createStampCardService(stampCardDAO, userDAO, businessDAO, mockPool as Pool);
+
+      await expect(service.deleteStampCardByID(validCardId, otherUserId)).rejects.toThrow(
+        NotFoundError,
+      );
     });
   });
 });
