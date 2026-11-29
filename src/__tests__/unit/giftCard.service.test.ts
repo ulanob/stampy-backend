@@ -16,6 +16,7 @@ describe('giftCardService', () => {
   const validUserId = 'a1b2c3d4-0000-0000-0000-000000000005';
   const validBusinessId = 'a1b2c3d4-0000-0000-0000-000000000001';
   const validGiftCardId = 'a1b2c3d4-0000-0000-0000-000000000008';
+  const otherUserId = 'a1b2c3d4-0000-0000-0000-000000000099';
 
   const daoCreatedCard = {
     id: validGiftCardId,
@@ -194,31 +195,35 @@ describe('giftCardService', () => {
 
   describe('getGiftCardByID', () => {
     it('returns the gift card when found', async () => {
-      const result = await service().getGiftCardByID(validGiftCardId);
+      const result = await service().getGiftCardByID(validGiftCardId, validUserId);
       expect(result).toEqual(baseGiftCard);
     });
 
     it("throws NotFoundError when the gift card doesn't exist", async () => {
       (giftCardDAO.getGiftCardByID as any).mockResolvedValue(null);
-      await expect(service().getGiftCardByID(validGiftCardId)).rejects.toThrow(NotFoundError);
+      await expect(service().getGiftCardByID(validGiftCardId, validUserId)).rejects.toThrow(
+        NotFoundError,
+      );
     });
   });
 
   describe('updateGiftCardByID', () => {
     it('returns the updated gift card', async () => {
-      const result = await service().updateGiftCardByID(validGiftCardId, { nickname: 'New name' });
+      const result = await service().updateGiftCardByID(validGiftCardId, validUserId, {
+        nickname: 'New name',
+      });
       expect(result).toEqual(baseGiftCard);
     });
 
     it("throws NotFoundError when the update target doesn't exist", async () => {
       (giftCardDAO.updateGiftCardByID as any).mockResolvedValue(null);
       await expect(
-        service().updateGiftCardByID(validGiftCardId, { nickname: 'New name' }),
+        service().updateGiftCardByID(validGiftCardId, validUserId, { nickname: 'New name' }),
       ).rejects.toThrow(NotFoundError);
     });
 
     it('strips status and notification_time_sent from the update', async () => {
-      await service().updateGiftCardByID(validGiftCardId, {
+      await service().updateGiftCardByID(validGiftCardId, validUserId, {
         nickname: 'New name',
         status: 'cancelled',
         notification_time_sent: new Date(),
@@ -232,18 +237,64 @@ describe('giftCardService', () => {
 
   describe('deleteGiftCardByID', () => {
     it('deletes an active gift card', async () => {
-      await service().deleteGiftCardByID(validGiftCardId);
+      await service().deleteGiftCardByID(validGiftCardId, validUserId);
       expect(giftCardDAO.deleteGiftCardByID).toHaveBeenCalledWith(validGiftCardId);
     });
 
     it("throws NotFoundError when the gift card doesn't exist", async () => {
       (giftCardDAO.getGiftCardByID as any).mockResolvedValue(null);
-      await expect(service().deleteGiftCardByID(validGiftCardId)).rejects.toThrow(NotFoundError);
+      await expect(service().deleteGiftCardByID(validGiftCardId, validUserId)).rejects.toThrow(
+        NotFoundError,
+      );
     });
 
     it('throws ValidationError when the gift card is already deleted', async () => {
       (giftCardDAO.getGiftCardByID as any).mockResolvedValue({ ...baseGiftCard, deleted: true });
-      await expect(service().deleteGiftCardByID(validGiftCardId)).rejects.toThrow(ValidationError);
+      await expect(service().deleteGiftCardByID(validGiftCardId, validUserId)).rejects.toThrow(
+        ValidationError,
+      );
+    });
+  });
+
+  describe('ownership', () => {
+    it('getGiftCardByID throws NotFoundError for another user card', async () => {
+      await expect(service().getGiftCardByID(validGiftCardId, otherUserId)).rejects.toThrow(
+        NotFoundError,
+      );
+    });
+
+    it('gives the same message for a missing card and a card owned by someone else', async () => {
+      const notYours = await service()
+        .getGiftCardByID(validGiftCardId, otherUserId)
+        .catch((e) => e);
+      (giftCardDAO.getGiftCardByID as any).mockResolvedValue(null);
+      const missing = await service()
+        .getGiftCardByID(validGiftCardId, validUserId)
+        .catch((e) => e);
+
+      expect(notYours.message).toBe(missing.message);
+    });
+
+    it("updateGiftCardByID does not update another user's card", async () => {
+      await expect(
+        service().updateGiftCardByID(validGiftCardId, otherUserId, { nickname: 'x' }),
+      ).rejects.toThrow(NotFoundError);
+      expect(giftCardDAO.updateGiftCardByID).not.toHaveBeenCalled();
+    });
+
+    it("deleteGiftCardByID does not delete another user's card", async () => {
+      await expect(service().deleteGiftCardByID(validGiftCardId, otherUserId)).rejects.toThrow(
+        NotFoundError,
+      );
+      expect(giftCardDAO.deleteGiftCardByID).not.toHaveBeenCalled();
+    });
+
+    it("deleteGiftCardByID returns NotFound, not 'already deleted', for another user's deleted card", async () => {
+      (giftCardDAO.getGiftCardByID as any).mockResolvedValue({ ...baseGiftCard, deleted: true });
+
+      await expect(service().deleteGiftCardByID(validGiftCardId, otherUserId)).rejects.toThrow(
+        NotFoundError,
+      );
     });
   });
 });
