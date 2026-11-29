@@ -9,6 +9,7 @@ describe('notificationService', () => {
 
   const validUserId = 'a1b2c3d4-0000-0000-0000-000000000005';
   const validNotificationId = 'a1b2c3d4-0000-0000-0000-000000000011';
+  const otherUserId = 'a1b2c3d4-0000-0000-0000-000000000099';
 
   const baseNotification = {
     id: validNotificationId,
@@ -42,18 +43,20 @@ describe('notificationService', () => {
 
   describe('getNotificationByID', () => {
     it('returns the notification when found', async () => {
-      const result = await service().getNotificationByID(validNotificationId);
+      const result = await service().getNotificationByID(validNotificationId, validUserId);
       expect(result).toEqual(baseNotification);
     });
 
     it('throws InvalidUUIDError for a malformed id', async () => {
-      await expect(service().getNotificationByID('not-a-uuid')).rejects.toThrow(InvalidUUIDError);
+      await expect(service().getNotificationByID('not-a-uuid', validUserId)).rejects.toThrow(
+        InvalidUUIDError,
+      );
       expect(notificationDAO.getNotificationByID).not.toHaveBeenCalled();
     });
 
     it("throws NotFoundError when the notification doesn't exist", async () => {
       (notificationDAO.getNotificationByID as any).mockResolvedValue(null);
-      await expect(service().getNotificationByID(validNotificationId)).rejects.toThrow(
+      await expect(service().getNotificationByID(validNotificationId, validUserId)).rejects.toThrow(
         NotFoundError,
       );
     });
@@ -89,7 +92,7 @@ describe('notificationService', () => {
 
   describe('markNotificationAsRead', () => {
     it('sets status to read and returns the updated notification', async () => {
-      const result = await service().markNotificationAsRead(validNotificationId);
+      const result = await service().markNotificationAsRead(validNotificationId, validUserId);
 
       expect(result.status).toBe('read');
       // the status is hardcoded in the service, never taken from the caller
@@ -98,18 +101,53 @@ describe('notificationService', () => {
       });
     });
 
-    it('throws InvalidUUIDError for a malformed id', async () => {
-      await expect(service().markNotificationAsRead('not-a-uuid')).rejects.toThrow(
+    it('throws InvalidUUIDError for a malformed id, before any DB read', async () => {
+      await expect(service().markNotificationAsRead('not-a-uuid', validUserId)).rejects.toThrow(
         InvalidUUIDError,
       );
+      expect(notificationDAO.getNotificationByID).not.toHaveBeenCalled();
       expect(notificationDAO.updateNotificationByID).not.toHaveBeenCalled();
     });
 
     it("throws NotFoundError when the notification doesn't exist", async () => {
+      (notificationDAO.getNotificationByID as any).mockResolvedValue(null);
+      await expect(
+        service().markNotificationAsRead(validNotificationId, validUserId),
+      ).rejects.toThrow(NotFoundError);
+    });
+
+    it('throws NotFoundError when the notification vanishes between the check and the update', async () => {
       (notificationDAO.updateNotificationByID as any).mockResolvedValue(null);
-      await expect(service().markNotificationAsRead(validNotificationId)).rejects.toThrow(
+      await expect(
+        service().markNotificationAsRead(validNotificationId, validUserId),
+      ).rejects.toThrow(NotFoundError);
+    });
+  });
+
+  describe('ownership', () => {
+    it("getNotificationByID throws NotFoundError for another user's notification", async () => {
+      await expect(service().getNotificationByID(validNotificationId, otherUserId)).rejects.toThrow(
         NotFoundError,
       );
+    });
+
+    it('gives the same message for a missing notification and one owned by someone else', async () => {
+      const notYours = await service()
+        .getNotificationByID(validNotificationId, otherUserId)
+        .catch((e) => e);
+      (notificationDAO.getNotificationByID as any).mockResolvedValue(null);
+      const missing = await service()
+        .getNotificationByID(validNotificationId, validUserId)
+        .catch((e) => e);
+
+      expect(notYours.message).toBe(missing.message);
+    });
+
+    it("markNotificationAsRead does not touch another user's notification", async () => {
+      await expect(
+        service().markNotificationAsRead(validNotificationId, otherUserId),
+      ).rejects.toThrow(NotFoundError);
+      expect(notificationDAO.updateNotificationByID).not.toHaveBeenCalled();
     });
   });
 });
