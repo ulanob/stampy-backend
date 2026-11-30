@@ -96,8 +96,14 @@ CREATE TABLE stamp_card_events (
     request_id UUID NOT NULL,
     type TEXT NOT NULL CHECK (type IN ('stamp_added', 'stamp_removed', 'reward_redeemed', 'card_expired', 'card_deleted')),
     quantity INT NOT NULL DEFAULT 1,
-    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+    CONSTRAINT stamp_card_events_quantity_check CHECK (
+        (type IN ('stamp_added', 'stamp_removed') AND quantity > 0)
+        OR (type NOT IN ('stamp_added', 'stamp_removed') AND quantity = 0)
+    )
 );
+
+
 
 CREATE UNIQUE INDEX stamp_card_events_request_id_idx ON stamp_card_events (request_id);
 
@@ -131,7 +137,11 @@ CREATE TABLE gift_card_events (
     request_id UUID NOT NULL,
     type TEXT NOT NULL CHECK (type IN ('balance_added', 'balance_redeemed', 'card_expired', 'card_deleted')),
     amount NUMERIC(10,2) NOT NULL,
-    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+    CONSTRAINT gift_card_events_amount_check CHECK (
+        (type IN ('balance_added', 'balance_redeemed') AND amount > 0)
+        OR (type NOT IN ('balance_added', 'balance_redeemed') AND amount = 0)
+    )
 );
 
 CREATE UNIQUE INDEX gift_card_events_request_id_idx ON gift_card_events (request_id);

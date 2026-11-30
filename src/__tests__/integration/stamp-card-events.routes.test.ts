@@ -125,6 +125,36 @@ describe('stamp-card-events routes', () => {
       .expect(404);
   });
 
+  test('POST defaults quantity to 0 for a non-quantity event type', async () => {
+    // a card created by this test, so we don't expire a shared seeded card
+    const card = await request(BASE_URL)
+      .post('/api/v1/stamp-cards')
+      .set(auth)
+      .send({ business_id: TEST_IDS.business1, stamps_needed: 5 })
+      .expect(201);
+
+    const response = await createEvent(card.body.id, {
+      location_id: null,
+      request_id: crypto.randomUUID(),
+      type: 'card_expired',
+      // quantity deliberately omitted
+    }).expect(201);
+
+    expect(response.body).toEqual(
+      expect.objectContaining({
+        stamp_card_id: card.body.id,
+        type: 'card_expired',
+        quantity: 0,
+      }),
+    );
+
+    const cardCheck = await request(BASE_URL)
+      .get(`/api/v1/stamp-cards/${card.body.id}`)
+      .set(await authHeader())
+      .expect(200);
+    expect(cardCheck.body.status).toBe('expired');
+  });
+
   test('GET returns events for a stamp card', async () => {
     const response = await request(BASE_URL)
       .get(`/api/v1/stamp-cards/${TEST_IDS.stampCard1}/stamp-card-events`)

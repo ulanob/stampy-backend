@@ -2,9 +2,13 @@ import { StampCardDAO, StampCardEventDAO } from '../dao';
 import { Pool } from 'pg';
 import { withTransaction } from '../lib/db';
 import { StampCardStatus } from '../models/stamp-card.model';
-import { CreateStampCardEventInput, StampCardEvent } from '../models/stamp-card-event.model';
+import {
+  CreateStampCardEventInput,
+  STAMP_QUANTITY_EVENT_TYPES,
+  StampCardEvent,
+} from '../models/stamp-card-event.model';
 import { NotFoundError, validateUUID, ValidationError } from '../utils/validators';
-import { requireFields } from './helpers.service';
+import { requireFields, validatePositiveInteger } from './helpers.service';
 import { Executor } from '../dao/types';
 
 export type StampCardEventService = {
@@ -34,6 +38,12 @@ export function createStampCardEventService(
       validateUUID(fields.stamp_card_id);
       requireFields(fields, ['user_id', 'stamp_card_id', 'request_id', 'type', 'quantity']);
       validateUUID(fields.user_id);
+
+      if (STAMP_QUANTITY_EVENT_TYPES.includes(fields.type)) {
+        validatePositiveInteger(fields.quantity, 'quantity');
+      } else if (fields.quantity !== 0) {
+        throw new ValidationError(`quantity must be 0 for ${fields.type} events`);
+      }
 
       const run = async (client: Executor): Promise<StampCardEvent> => {
         // idempotency: a replay is only honoured for the same user and the same card

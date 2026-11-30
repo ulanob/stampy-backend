@@ -1,5 +1,8 @@
 import { requireAuth, stampCardEventService } from '@/src/composition';
-import { CreateStampCardEventInput } from '@/src/models/stamp-card-event.model';
+import {
+  CreateStampCardEventInput,
+  STAMP_QUANTITY_EVENT_TYPES,
+} from '@/src/models/stamp-card-event.model';
 import { handleRouteError, validateUUID } from '@/src/utils/validators';
 import { NextResponse } from 'next/server';
 
@@ -41,12 +44,14 @@ export async function POST(request: Request, { params }: Ctx) {
 
     const body: Omit<CreateStampCardEventInput, 'user_id' | 'stamp_card_id'> = await request.json();
 
+    const defaultQuantity = STAMP_QUANTITY_EVENT_TYPES.includes(body.type) ? 1 : 0;
+
     // user_id and stamp_card_id come last so body values can't override them
     const created = await stampCardEventService.createStampCardEvent({
       ...body,
       stamp_card_id: id.trim(),
       user_id: user.id,
-      quantity: body.quantity ?? 1,
+      quantity: body.quantity ?? defaultQuantity,
     });
 
     return NextResponse.json(created, { status: 201 });
