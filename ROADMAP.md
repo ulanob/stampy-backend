@@ -2,7 +2,7 @@
 
 The full picture, from the current branch through to a deployed v1. Phases are sequential; items inside a phase are roughly ordered. Anything not in the current phase goes to the Backlog, not into the branch.
 
-_Last updated: 2026-11-29_
+_Last updated: 2026-11-30_
 
 **v1 goal:** walk near a saved vendor on an Android phone and receive a push notification about the cards you have there, backed by a deployed AWS stack.
 
@@ -53,7 +53,7 @@ Branch: `feat/check-in`
 
 Branches: `feat/auth-jwt` first, then one branch per remaining step.
 
-- [x] **Stampy AWS account:** dedicated `stampy-dev` account, region `ca-central-1`.
+- [x] **Stampy AWS account:** dedicated `stampy-dev` account, region `ca-central-1`. 
 - [x] **Cognito user pool:** email sign-in, public app client (SRP/refresh, `USER_PASSWORD_AUTH` dev only, code grant + PKCE).
   - [x] `COGNITO_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID` are in `.env.example` (`cognitoConfig` reads only the pool ID and client ID; the region is read by the test helper)
 - [x] **JWT verification** (`aws-jwt-verify`, access tokens, verifier injected so tests can fake it)
@@ -109,12 +109,13 @@ Branches: `feat/auth-jwt` first, then one branch per remaining step.
 
 ## Phase 2.5: Event integrity hardening (current)
 
-Stamp and gift card event services read state, validate, then insert without locking, so concurrent requests can both pass validation. One branch per step, in this order:
+From the code audit (findings 1, 2, 3, 6). Stamp and gift card event services read state, validate, then insert without locking, so concurrent requests can both pass validation. One branch per step, in this order:
 
-- [ ] `fix/event-validation` (finding 3)
+- [x] `fix/event-validation` (finding 3)
   - Stamp `quantity` must be a positive integer for `stamp_added` and `stamp_removed`, and exactly 0 for `reward_redeemed`, `card_expired`, `card_deleted` (the rule depends on event type).
   - Gift card `amount` stays a positive number for `balance_added` and `balance_redeemed`.
   - Matching `CHECK` constraints in `init.sql`, plus a constraint test per rule.
+- [x] `fix/stamps-needed-validation` (not in the original plan; surfaced during validation): `stamps_needed` must be a positive integer on create, with a matching `CHECK` and the `DEFAULT 0` removed.
 - [ ] `fix/event-locking` (finding 1)
   - New DAO methods `lockStampCardByID` and `lockGiftCardByID`: `SELECT id FROM <table> WHERE id = $1 FOR UPDATE` (no `GROUP BY`).
   - In each event service's `run(client)`: lock, then idempotency lookup, then derived getter, then validate, then insert.
@@ -217,6 +218,8 @@ Small and known, deliberately off the current branch.
 - Allowlist create bodies in the stamp and gift card services (POST currently forwards `notification_time_sent` to the INSERT)
 - Switch Cognito's built-in email sender to SES before launch
 - Disable `ALLOW_USER_PASSWORD_AUTH` on the Cognito app client before launch
+- `validateEventType` for the event services: an unknown event type currently returns a 500 (DB `type` CHECK) or a misleading "quantity must be 0" 400. Same pattern as `validateNotificationStatus`.
+- Check whether `integration/gift-card-events-routes.test.ts` is a stale copy of the gift event unit test and can be deleted.
 - Franchise-specific cards: an optional restriction on a card (nullable `location_id`, or a join table for several stores), checked only when set. Not needed while cards belong to the business.
 
 ## Deferred (revisit only with a trigger)
