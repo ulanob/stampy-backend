@@ -1,6 +1,5 @@
 import request from 'supertest';
 import { seed, clearAll, TEST_IDS } from '../../scripts/testSeed';
-import { CreateUserInput } from '../../models/user.model';
 import { createUserService } from '../../services/user.service';
 import { createUserDAO, createUserNotificationPreferencesDAO } from '../../dao';
 import pool from '../../lib/db';
@@ -11,10 +10,6 @@ const BASE_URL = process.env.TEST_BASE_URL ?? 'http://localhost:3001';
 
 let auth: Awaited<ReturnType<typeof authHeader>>;
 
-async function createUser(payload: CreateUserInput) {
-  return request(BASE_URL).post('/api/v1/users').send(payload).expect(201);
-}
-
 const userUrl = (id: string) => `/api/v1/users/${id}`;
 
 beforeAll(async () => {
@@ -23,48 +18,37 @@ beforeAll(async () => {
   auth = await authHeader();
 });
 
+afterEach(async () => {
+  await pool.query(`UPDATE users SET display_name = NULL, timezone = 'UTC' WHERE id = $1`, [
+    TEST_IDS.user1,
+  ]);
+});
+
 afterAll(async () => {
   await clearAll();
 });
 
 describe('users', () => {
-  // --- public collection routes (decision pending: public or admin-only) ---
+  // --- the collection routes were removed: users are created from a verified token ---
 
-  test('GET /api/v1/users returns a list of users', async () => {
-    const response = await request(BASE_URL).get('/api/v1/users').expect(200);
-
-    expect(response.body).toEqual(
-      expect.arrayContaining([expect.objectContaining({ id: TEST_IDS.user1 })]),
-    );
+  test.each(['get', 'post'] as const)('%s /api/v1/users is not exposed', async (m) => {
+    const res = await request(BASE_URL)[m]('/api/v1/users').set(auth).send({});
+    // no handler at this path: 404 (no route) or 405 (route without that method)
+    expect([404, 405]).toContain(res.status);
   });
 
-  describe('POST /api/v1/users', () => {
-    test('creates a user', async () => {
-      const body: CreateUserInput = {
-        email: 'new-user@example.com',
-        display_name: null,
-        auth_provider_id: null,
-        timezone: 'America/Vancouver',
-      };
+  // --- user creation, exercised at the service level against the real DB ---
 
-      const response = await request(BASE_URL)
-        .post('/api/v1/users')
-        .send(body)
-        .set('Accept', 'application/json')
-        .expect(201);
-
-      expect(response.body).toEqual(
-        expect.objectContaining({
-          email: 'new-user@example.com',
-          display_name: null,
-          auth_provider_id: null,
-        }),
-      );
-    });
+  describe('createUser (service, real DAOs)', () => {
+    const service = createUserService(
+      createUserDAO(pool),
+      createUserNotificationPreferencesDAO(pool),
+      pool,
+    );
 
     test('also creates default notification preferences', async () => {
-      const { body: created } = await createUser({
-        email: 'prefs-check@example.com',
+      const created = await service.createUser({
+        email: `prefs-${crypto.randomUUID()}@example.com`,
         display_name: null,
         auth_provider_id: null,
         timezone: 'America/Vancouver',
@@ -78,69 +62,21 @@ describe('users', () => {
       expect(rows[0].notifications_enabled).toBe(true);
     });
 
-    test('rejects missing timezone', async () => {
-      const response = await request(BASE_URL)
-        .post('/api/v1/users')
-        .send({ email: 'no-timezone@example.com', display_name: null, auth_provider_id: null })
-        .expect(400);
+    test('allows multiple users with a null email (UNIQUE permits multiple NULLs)', async () => {
+      const base = { display_name: null, email: null, timezone: 'America/Vancouver' };
 
-      expect(response.body.error).toBeDefined();
+      await service.createUser({ ...base, auth_provider_id: `sub-${crypto.randomUUID()}` });
+      await service.createUser({ ...base, auth_provider_id: `sub-${crypto.randomUUID()}` });
     });
 
     test('creates a user without an email', async () => {
-      const response = await request(BASE_URL)
-        .post('/api/v1/users')
-        .send({
-          display_name: null,
-          auth_provider_id: 'cognito-sub-no-email',
-          timezone: 'America/Vancouver',
-        })
-        .expect(201);
+      const created = await service.createUser({
+        display_name: null,
+        auth_provider_id: `sub-${crypto.randomUUID()}`,
+        timezone: 'America/Vancouver',
+      });
 
-      expect(response.body).toEqual(
-        expect.objectContaining({ email: null, auth_provider_id: 'cognito-sub-no-email' }),
-      );
-    });
-
-    test('allows multiple users with a null email (UNIQUE permits multiple NULLs)', async () => {
-      const payload = { display_name: null, timezone: 'America/Vancouver' };
-
-      await request(BASE_URL)
-        .post('/api/v1/users')
-        .send({ ...payload, auth_provider_id: 'sub-null-email-1' })
-        .expect(201);
-      await request(BASE_URL)
-        .post('/api/v1/users')
-        .send({ ...payload, auth_provider_id: 'sub-null-email-2' })
-        .expect(201);
-    });
-
-    test('returns 400 for invalid email', async () => {
-      const response = await request(BASE_URL)
-        .post('/api/v1/users')
-        .send({
-          email: 'not-an-email',
-          display_name: null,
-          auth_provider_id: null,
-          timezone: 'America/Vancouver',
-        })
-        .expect(400);
-
-      expect(response.body.error).toBe('Invalid email');
-    });
-
-    test('returns 400 for invalid timezone', async () => {
-      const response = await request(BASE_URL)
-        .post('/api/v1/users')
-        .send({
-          email: 'bad-timezone@example.com',
-          display_name: null,
-          auth_provider_id: null,
-          timezone: 'Not/A/Real/Zone',
-        })
-        .expect(400);
-
-      expect(response.body.error).toBe('Invalid timezone');
+      expect(created.email).toBeNull();
     });
   });
 

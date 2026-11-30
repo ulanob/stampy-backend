@@ -2,7 +2,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createUserService } from '../../services/user.service';
 import type { UserDAO, UserNotificationPreferencesDAO } from '../../dao';
 import type { Pool, PoolClient } from 'pg';
-import { AccountDeletedError, ValidationError, InvalidEmailError } from '../../utils/validators';
+import {
+  AccountDeletedError,
+  ValidationError,
+  InvalidEmailError,
+  InvalidTimezoneError,
+} from '../../utils/validators';
 import { USERS_AUTH_PROVIDER_ID_INDEX } from '../../lib/db';
 
 describe('userService.getOrCreateUserByAuthId', () => {
@@ -151,6 +156,32 @@ describe('userService.createUser', () => {
     await expect(service().createUser({ ...baseFields, email: '' })).rejects.toThrow(
       InvalidEmailError,
     );
+    expect(userDAO.createUser).not.toHaveBeenCalled();
+  });
+
+  it('rejects a malformed email with InvalidEmailError', async () => {
+    await expect(service().createUser({ ...baseFields, email: 'not-an-email' })).rejects.toThrow(
+      InvalidEmailError,
+    );
+    expect(userDAO.createUser).not.toHaveBeenCalled();
+  });
+
+  it('rejects an unknown timezone with InvalidTimezoneError', async () => {
+    await expect(
+      service().createUser({
+        ...baseFields,
+        email: 'person@example.com',
+        timezone: 'Not/A/Real/Zone',
+      }),
+    ).rejects.toThrow(InvalidTimezoneError);
+    expect(userDAO.createUser).not.toHaveBeenCalled();
+  });
+
+  it('rejects a missing timezone with ValidationError', async () => {
+    const { timezone, ...withoutTimezone } = baseFields as any;
+    await expect(
+      service().createUser({ ...withoutTimezone, email: 'person@example.com' }),
+    ).rejects.toThrow(ValidationError);
     expect(userDAO.createUser).not.toHaveBeenCalled();
   });
 
