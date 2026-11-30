@@ -2,11 +2,11 @@
 
 The full picture, from the current branch through to a deployed v1. Phases are sequential; items inside a phase are roughly ordered. Anything not in the current phase goes to the Backlog, not into the branch.
 
-_Last updated: 2026-11-26_
+_Last updated: 2026-11-29_
 
 **v1 goal:** walk near a saved vendor on an Android phone and receive a push notification about the cards you have there, backed by a deployed AWS stack.
 
-**Sequence:** finish check-in, then auth, then push delivery (backend), then the mobile app, then AWS deployment.
+**Sequence:** finish check-in, then auth, then event integrity hardening, then Google login, then the locations design spike, then push delivery (backend), then the mobile app, then AWS deployment.
 
 ---
 
@@ -49,7 +49,7 @@ Branch: `feat/check-in`
 
 ---
 
-## Phase 2: Authentication (current)
+## Phase 2: Authentication (done except Google login, which follows Phase 2.5)
 
 Branches: `feat/auth-jwt` first, then one branch per remaining step.
 
@@ -71,7 +71,8 @@ Branches: `feat/auth-jwt` first, then one branch per remaining step.
     - [x] Notifications: `GET /notifications/:id` and `POST /notifications/:id/read`
     - [x] Card events routes (`user_id` from the token, card ownership check)
   - [x] Businesses and locations: reads require a token; writes are not exposed over HTTP until there's an admin role
-- [ ] **Google federated login:** Google identity provider on the pool, plus a pre-sign-up Lambda that links a federated identity to an existing email/password user.
+- [x] Push `feat/auth-jwt` and open the PR (merged)
+- [ ] **Google federated login:** Google identity provider on the pool, plus a pre-sign-up Lambda that links a federated identity to an existing email/password user. **Scheduled after Phase 2.5**; nothing depends on it until there is a client.
 
 **Decisions to hold to**
 
@@ -104,6 +105,66 @@ Branches: `feat/auth-jwt` first, then one branch per remaining step.
 - Unify `seed.ts` (dev) and `testSeed.ts` into one seed. `seed()` also swallows errors, so it exits 0 on failure.
 - No CI yet. Run `npm run check` (format, typecheck, lint, tests) before each commit.
 
+---
+
+## Phase 2.5: Event integrity hardening (current)
+
+Stamp and gift card event services read state, validate, then insert without locking, so concurrent requests can both pass validation. One branch per step, in this order:
+
+- [ ] `fix/event-validation` (finding 3)
+  - Stamp `quantity` must be a positive integer for `stamp_added` and `stamp_removed`, and exactly 0 for `reward_redeemed`, `card_expired`, `card_deleted` (the rule depends on event type).
+  - Gift card `amount` stays a positive number for `balance_added` and `balance_redeemed`.
+  - Matching `CHECK` constraints in `init.sql`, plus a constraint test per rule.
+- [ ] `fix/event-locking` (finding 1)
+  - New DAO methods `lockStampCardByID` and `lockGiftCardByID`: `SELECT id FROM <table> WHERE id = $1 FOR UPDATE` (no `GROUP BY`).
+  - In each event service's `run(client)`: lock, then idempotency lookup, then derived getter, then validate, then insert.
+  - Catch `23505` on the `request_id` unique index and re-fetch the winner's event.
+  - Compare balances in cents inside the locked path (`Math.round(x * 100)`), as the cheap fix for float error.
+  - Tests: `Promise.all` of two $15 redemptions on a $20 card with distinct `request_id`s (exactly one succeeds); the same for stamps overflowing a card; two concurrent retries of the same `request_id` return one event.
+- [ ] `fix/event-idempotency` (finding 2)
+  - On an existing `request_id` (same user and card), compare type and quantity or amount. Return the original only if they match; otherwise 409.
+  - Fold in true idempotency for `POST /gift-cards` if it falls out naturally; otherwise it stays in the Phase 2 backlog.
+- [ ] `chore/indexes` (finding 6): one migration, after inspecting existing indexes. Candidates: `stamp_card_events(stamp_card_id)`, `gift_card_events(gift_card_id)`, `stamp_cards(user_id)`, `gift_cards(user_id)`, `notifications(user_id, created_at DESC)`. Postgres does not index foreign keys automatically. Check with `EXPLAIN ANALYZE` on the derived-balance queries.
+
+**Decisions to hold to**
+
+- Lock first, then check idempotency, so two simultaneous retries of one request serialize and the second sees the first's event. The unique index stays as the backstop.
+- `SELECT ... FOR UPDATE` cannot be combined with `GROUP BY`, so locking is a separate query run before the derived getter, inside the same transaction.
+- Every operation that modifies a card's event history takes the same lock.
+- Validation lives in the service layer; the `CHECK` constraints are the backstop.
+
+---
+
+## Phase 2.6: Locations design spike
+
+Write the design up (a short doc, no code) before building anything. Next after Google login.
+
+**Settled**
+
+- Cards (stamp and gift) belong to a **business**. A location is only the trigger, and `location_id` on events records where something happened.
+- A business with zero locations is valid; it just never triggers a notification. Revisit the 404 in `getLocationsByBusinessID`.
+- The client registers the geofences (OS cap: about 20 on iOS, about 100 on Android); the server finds them.
+- `GET /api/v1/locations/nearby?lat=&lng=&limit=`: scoped to the token user's active cards, sorted by distance, `limit` clamped server-side (about 20). Bounding box plus haversine first; PostGIS only if needed. The client decides when to re-fetch. Eligibility is still checked server-side at check-in.
+- Storage cost is negligible. Import a chain's locations only when the first user adds a card for it.
+
+**Leaning toward**
+
+- OpenStreetMap as the data source for chains (free, ODbL, storable, brand-tagged). Attribution: "© OpenStreetMap contributors" in the app, linking to openstreetmap.org/copyright. Use the public Nominatim and Overpass servers for one-off imports only, never per-request.
+- Google Places is tidy for search, but its terms limit storing coordinates (only `place_id` can be stored indefinitely), which fights a geofence table. Check current terms and pricing before ruling it out.
+- Add `source` (`osm` or `user`) and `external_id` columns with a unique constraint on the pair, so imports are idempotent.
+- User-created businesses and locations as the fallback for places that exist nowhere: created from the phone's GPS position, private to their creator (no moderation or admin role needed yet), with a nearby same-name duplicate check (about 100 m) before creating.
+- One "add a card" endpoint that creates the business, location and card together, so the client doesn't chain calls.
+
+**Open questions**
+
+- Do user-created locations ever get promoted to shared?
+- How are OSM imports triggered and refreshed?
+- Map UI: only needed for a "pick a place" screen, which can be skipped in v1 in favour of GPS plus search.
+
+**Scope-creep flag:** a public, user-editable location database is a product in itself. Keep the first version private-per-user.
+
+---
+
 ## Phase 3: Push delivery (backend)
 
 - [ ] `PushSender` interface with a fake implementation for tests
@@ -122,9 +183,9 @@ Branches: `feat/auth-jwt` first, then one branch per remaining step.
 - Estimate: about a month, planned as six weeks.
 
 - [ ] **Geofence spike on the real phone before any screens**
-- [ ] Geofence backend support: `geofenceService` (separate from the plain-CRUD `locationService`) for pooling multi-location businesses, filtering to valid geofences for the user, and diffing/syncing OS geofences (iOS and Android cap monitored regions at about 20, hence "closest 20")
+- [ ] Geofence backend support: build on the Phase 2.6 `nearby` endpoint. `geofenceService` (separate from the plain-CRUD `locationService`) filters to valid geofences for the user and diffs/syncs OS geofences
 - [ ] User-owned geofence radius; `user_location_preferences` (sparse: per-location opt-out and radius override only; opt-out affects geofencing and notifications, not stamp collection)
-- [ ] Google Places API (New): resolve `place_id` at location creation, store our own data (address, hours, business, participation)
+- [ ] Location data source per the Phase 2.6 outcome (OSM import and user-created locations; Google Places only if the spike keeps it)
 - [ ] Core screens: cards, events, notifications, preferences
 - [ ] Timezone capture at signup (`Intl.DateTimeFormat().resolvedOptions().timeZone`)
 - [ ] Expo OAuth redirect: register the app's custom scheme as a callback and sign-out URL on the Cognito app client
@@ -156,6 +217,7 @@ Small and known, deliberately off the current branch.
 - Allowlist create bodies in the stamp and gift card services (POST currently forwards `notification_time_sent` to the INSERT)
 - Switch Cognito's built-in email sender to SES before launch
 - Disable `ALLOW_USER_PASSWORD_AUTH` on the Cognito app client before launch
+- Franchise-specific cards: an optional restriction on a card (nullable `location_id`, or a join table for several stores), checked only when set. Not needed while cards belong to the business.
 
 ## Deferred (revisit only with a trigger)
 
@@ -163,6 +225,8 @@ Small and known, deliberately off the current branch.
 - Check-in queue that collapses simultaneous check-ins into one notification listing nearby businesses
 - Overlapping geofences: accepted for now (n overlapping geofences can send up to n notifications, bounded by the daily cap)
 - Card combining, full event-sourcing for card metadata, route flattening
+- Composite foreign keys such as `(card_id, user_id)` for database-level ownership integrity (audit finding 4). Services enforce ownership today and `user_id` now comes from the token. Revisit if ownership bugs appear or more write paths are added.
+- Full integer-cents migration for money (audit finding 5). Postgres `SUM` over `NUMERIC(10,2)` is exact; the remaining float risk is the JS balance comparison, handled in cents inside `fix/event-locking`. Revisit if money arithmetic spreads beyond that check.
 
 ---
 
