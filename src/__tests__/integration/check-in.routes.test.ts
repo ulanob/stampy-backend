@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { seed, clearAll, TEST_IDS } from '../../scripts/testSeed';
 import { authHeader } from '../helpers/auth';
+import pool from '../../lib/db';
 
 const BASE_URL = process.env.TEST_BASE_URL ?? 'http://localhost:3001';
 
@@ -71,20 +72,13 @@ describe('check-in route', () => {
     });
 
     test('POST returns 404 for a soft-deleted location', async () => {
-      const { body: created } = await request(BASE_URL)
-        .post('/api/v1/locations')
-        .send({
-          business_id: TEST_IDS.business1,
-          address: 'Temp',
-          lat: 1,
-          lng: 1,
-          geofence_radius: 50,
-        })
-        .expect(201);
+      const { rows } = await pool.query(
+        `INSERT INTO locations (business_id, address, lat, lng, geofence_radius, deleted, deleted_at)
+     VALUES ($1, 'Gone', 1, 1, 50, true, now()) RETURNING id`,
+        [TEST_IDS.business1],
+      );
 
-      await request(BASE_URL).delete(`/api/v1/locations/${created.id}`).expect(204);
-
-      await checkIn(created.id).expect(404);
+      await checkIn(rows[0].id).expect(404);
     });
   });
 });
