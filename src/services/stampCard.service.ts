@@ -2,7 +2,7 @@ import { BusinessDAO, StampCardDAO, UserDAO } from '../dao';
 import { StampCard, CreateStampCardInput, UpdateStampCardInput } from '../models/stamp-card.model';
 import { NotFoundError, validateUUID, ValidationError } from '../utils/validators';
 import { Pool } from 'pg';
-import { assertExists, requireFields } from './helpers.service';
+import { assertExists, requireFields, validatePositiveInteger } from './helpers.service';
 
 export type StampCardService = {
   createStampCard(fields: CreateStampCardInput): Promise<StampCard>;
@@ -39,6 +39,9 @@ export function createStampCardService(
     async createStampCard(fields: CreateStampCardInput): Promise<StampCard> {
       // check required fields
       requireFields(fields, ['user_id', 'business_id', 'stamps_needed']);
+
+      requireFields(fields, ['user_id', 'business_id', 'stamps_needed']);
+      validatePositiveInteger(fields.stamps_needed, 'stamps_needed');
 
       // validate user_id, business_id
       validateUUID(fields.user_id);

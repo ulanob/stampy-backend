@@ -150,6 +150,29 @@ describe('stampCardService', () => {
         } as any),
       ).rejects.toThrow(ValidationError);
     });
+
+    it.each([0, -1, 1.5, NaN, '10'])(
+      'throws ValidationError for stamps_needed %s',
+      async (stamps_needed) => {
+        const service = createStampCardService(
+          stampCardDAO,
+          userDAO,
+          businessDAO,
+          mockPool as Pool,
+        );
+
+        await expect(
+          service.createStampCard({
+            user_id: validUserId,
+            business_id: validBusinessId,
+            stamps_needed,
+          } as any),
+        ).rejects.toThrow(ValidationError);
+
+        expect(userDAO.getUserByID).not.toHaveBeenCalled();
+        expect(stampCardDAO.createStampCard).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe('getAllStampCardsByUserId', () => {

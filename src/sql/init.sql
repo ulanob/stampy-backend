@@ -73,7 +73,7 @@ CREATE TABLE stamp_cards (
     business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
     nickname TEXT NULL,
     notes TEXT NULL,
-    stamps_needed INT NOT NULL DEFAULT 0,
+    stamps_needed INT NOT NULL CHECK (stamps_needed > 0),
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed', 'redeemed', 'expired', 'cancelled')),
     notify_window_days TEXT[] NULL,
     notify_window_start_time TIME NULL,

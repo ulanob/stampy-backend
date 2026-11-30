@@ -80,6 +80,16 @@ describe('stamp-cards routes', () => {
       .set(auth)
       .expect(404);
   });
+  test('POST rejects a zero, negative or fractional stamps_needed', async () => {
+    for (const stamps_needed of [0, -5, 2.5]) {
+      const response = await createCard({
+        business_id: TEST_IDS.business1,
+        stamps_needed,
+      }).expect(400);
+
+      expect(response.body.error).toBeDefined();
+    }
+  });
   test('GET /:id returns a stamp card', async () => {
     const response = await request(BASE_URL)
       .get(`/api/v1/stamp-cards/${TEST_IDS.stampCard1}`)
