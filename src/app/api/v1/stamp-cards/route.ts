@@ -1,13 +1,14 @@
-import { stampCardService } from '@/src/composition';
+import { requireAuth, stampCardService } from '@/src/composition';
 import { CreateStampCardInput } from '@/src/models/stamp-card.model';
 import { NextResponse } from 'next/server';
 import { handleRouteError } from '@/src/utils/validators';
 
 export async function POST(request: Request) {
   try {
-    const body: CreateStampCardInput = await request.json();
+    const user = await requireAuth(request);
+    const body: Omit<CreateStampCardInput, 'user_id'> = await request.json();
 
-    const createdCard = await stampCardService.createStampCard(body);
+    const createdCard = await stampCardService.createStampCard({ ...body, user_id: user.id });
 
     return NextResponse.json(createdCard, { status: 201 });
   } catch (error) {

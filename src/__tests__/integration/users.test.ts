@@ -1,27 +1,27 @@
 import request from 'supertest';
 import { seed, clearAll, TEST_IDS } from '../../scripts/testSeed';
-import { CreateUserInput } from '../../models/user.model';
 import { createUserService } from '../../services/user.service';
 import { createUserDAO, createUserNotificationPreferencesDAO } from '../../dao';
 import pool from '../../lib/db';
 import type { UserNotificationPreferencesDAO } from '../../dao';
+import { authHeader } from '../helpers/auth';
 
 const BASE_URL = process.env.TEST_BASE_URL ?? 'http://localhost:3001';
 
-const tempUser: CreateUserInput = {
-  email: 'temp-user@example.com',
-  display_name: null,
-  auth_provider_id: null,
-  timezone: 'America/Vancouver',
-};
+let auth: Awaited<ReturnType<typeof authHeader>>;
 
-async function createUser(payload: CreateUserInput = tempUser) {
-  return request(BASE_URL).post('/api/v1/users').send(payload).expect(201);
-}
+const userUrl = (id: string) => `/api/v1/users/${id}`;
 
 beforeAll(async () => {
   await clearAll();
   await seed();
+  auth = await authHeader();
+});
+
+afterEach(async () => {
+  await pool.query(`UPDATE users SET display_name = NULL, timezone = 'UTC' WHERE id = $1`, [
+    TEST_IDS.user1,
+  ]);
 });
 
 afterAll(async () => {
@@ -29,219 +29,152 @@ afterAll(async () => {
 });
 
 describe('users', () => {
-  test('GET /api/v1/users returns a list of users', async () => {
-    const response = await request(BASE_URL).get('/api/v1/users').expect(200);
+  // --- the collection routes were removed: users are created from a verified token ---
 
-    expect(response.body).toEqual(
-      expect.arrayContaining([expect.objectContaining({ id: TEST_IDS.user1 })]),
+  test.each(['get', 'post'] as const)('%s /api/v1/users is not exposed', async (m) => {
+    const res = await request(BASE_URL)[m]('/api/v1/users').set(auth).send({});
+    // no handler at this path: 404 (no route) or 405 (route without that method)
+    expect([404, 405]).toContain(res.status);
+  });
+
+  // --- user creation, exercised at the service level against the real DB ---
+
+  describe('createUser (service, real DAOs)', () => {
+    const service = createUserService(
+      createUserDAO(pool),
+      createUserNotificationPreferencesDAO(pool),
+      pool,
     );
-  });
 
-  test('GET /api/v1/users/:id returns a user', async () => {
-    const response = await request(BASE_URL).get(`/api/v1/users/${TEST_IDS.user1}`).expect(200);
-
-    expect(response.body).toEqual(expect.objectContaining({ id: TEST_IDS.user1 }));
-  });
-
-  test('GET /api/v1/users/:id returns 400 for invalid ID format', async () => {
-    await request(BASE_URL).get('/api/v1/users/999999').expect(400);
-  });
-
-  test('GET /api/v1/users/:id returns 404 for user not found', async () => {
-    await request(BASE_URL).get(`/api/v1/users/${TEST_IDS.userNonExistent}`).expect(404);
-  });
-
-  test('GET /api/v1/users/:id returns 404 for deleted user', async () => {
-    const { body: created } = await createUser({
-      email: 'to-be-deleted@example.com',
-      display_name: null,
-      auth_provider_id: null,
-      timezone: 'America/Vancouver',
-    });
-
-    await request(BASE_URL).delete(`/api/v1/users/${created.id}`).expect(204);
-
-    await request(BASE_URL).get(`/api/v1/users/${created.id}`).expect(404);
-  });
-
-  test('POST /api/v1/users creates a user', async () => {
-    const body: CreateUserInput = {
-      email: 'new-user@example.com',
-      display_name: null,
-      auth_provider_id: null,
-      timezone: 'America/Vancouver',
-    };
-
-    const response = await request(BASE_URL)
-      .post('/api/v1/users')
-      .send(body)
-      .set('Accept', 'application/json')
-      .expect(201);
-
-    expect(response.body).toEqual(
-      expect.objectContaining({
-        email: 'new-user@example.com',
-        display_name: null,
-        auth_provider_id: null,
-      }),
-    );
-  });
-
-  test('POST /api/v1/users also creates default notification preferences', async () => {
-    const { body: created } = await createUser({
-      email: 'prefs-check@example.com',
-      display_name: null,
-      auth_provider_id: null,
-      timezone: 'America/Vancouver',
-    });
-
-    const response = await request(BASE_URL)
-      .get(`/api/v1/users/${created.id}/preferences`)
-      .expect(200);
-
-    expect(response.body).toEqual(
-      expect.objectContaining({
-        user_id: created.id,
-        notifications_enabled: true,
-      }),
-    );
-  });
-
-  test('POST /api/v1/users rejects missing email', async () => {
-    const response = await request(BASE_URL).post('/api/v1/users').send({}).expect(400);
-
-    expect(response.body.error).toBeDefined();
-  });
-
-  test('POST /api/v1/users returns 400 for invalid email', async () => {
-    const response = await request(BASE_URL)
-      .post('/api/v1/users')
-      .send({
-        email: 'not-an-email',
+    test('also creates default notification preferences', async () => {
+      const created = await service.createUser({
+        email: `prefs-${crypto.randomUUID()}@example.com`,
         display_name: null,
         auth_provider_id: null,
         timezone: 'America/Vancouver',
-      })
-      .expect(400);
+      });
 
-    expect(response.body.error).toBe('Invalid email');
-  });
+      const { rows } = await pool.query(
+        'SELECT notifications_enabled FROM user_notification_preferences WHERE user_id = $1',
+        [created.id],
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0].notifications_enabled).toBe(true);
+    });
 
-  test('POST /api/v1/users returns 400 for invalid timezone', async () => {
-    const response = await request(BASE_URL)
-      .post('/api/v1/users')
-      .send({
-        email: 'bad-timezone@example.com',
+    test('allows multiple users with a null email (UNIQUE permits multiple NULLs)', async () => {
+      const base = { display_name: null, email: null, timezone: 'America/Vancouver' };
+
+      await service.createUser({ ...base, auth_provider_id: `sub-${crypto.randomUUID()}` });
+      await service.createUser({ ...base, auth_provider_id: `sub-${crypto.randomUUID()}` });
+    });
+
+    test('creates a user without an email', async () => {
+      const created = await service.createUser({
         display_name: null,
-        auth_provider_id: null,
-        timezone: 'Not/A/Real/Zone',
-      })
-      .expect(400);
+        auth_provider_id: `sub-${crypto.randomUUID()}`,
+        timezone: 'America/Vancouver',
+      });
 
-    expect(response.body.error).toBe('Invalid timezone');
+      expect(created.email).toBeNull();
+    });
   });
 
-  test('PATCH /api/v1/users/:id updates a user', async () => {
-    const { body: created } = await createUser({
-      email: 'to-be-updated@example.com',
-      display_name: null,
-      auth_provider_id: null,
-      timezone: 'America/Vancouver',
+  // --- /users/:userId, scoped to the token user ---
+
+  describe('/users/:userId', () => {
+    describe('authentication and scoping', () => {
+      test.each(['get', 'patch', 'delete'] as const)(
+        '%s returns 401 without a token',
+        async (m) => {
+          await request(BASE_URL)[m](userUrl(TEST_IDS.user1)).expect(401);
+        },
+      );
+
+      test.each(['get', 'patch', 'delete'] as const)(
+        '%s returns 403 for another (or nonexistent) user id',
+        async (m) => {
+          const res = await request(BASE_URL)
+            [m](userUrl(TEST_IDS.userNonExistent))
+            .set(auth)
+            .expect(403);
+          expect(res.body.error).toBeDefined();
+        },
+      );
+
+      test('returns 400 for a malformed id', async () => {
+        await request(BASE_URL).get(userUrl('999999')).set(auth).expect(400);
+      });
+
+      test('returns 401, not 400, for a malformed id without a token', async () => {
+        await request(BASE_URL).get(userUrl('999999')).expect(401);
+      });
     });
 
-    const response = await request(BASE_URL)
-      .patch(`/api/v1/users/${created.id}`)
-      .send({ display_name: 'Updated Name' })
-      .expect(200);
+    describe('GET', () => {
+      test('returns the token user without internal fields', async () => {
+        const res = await request(BASE_URL).get(userUrl(TEST_IDS.user1)).set(auth).expect(200);
 
-    expect(response.body).toEqual(expect.objectContaining({ display_name: 'Updated Name' }));
-  });
-
-  test('PATCH /api/v1/users/:id returns 400 for invalid ID format', async () => {
-    await request(BASE_URL)
-      .patch('/api/v1/users/999999')
-      .send({ display_name: 'doesnt-matter' })
-      .expect(400);
-  });
-
-  test('PATCH /api/v1/users/:id returns 404 for user not found', async () => {
-    const response = await request(BASE_URL)
-      .patch(`/api/v1/users/${TEST_IDS.userNonExistent}`)
-      .send({ display_name: 'doesnt-matter' })
-      .expect(404);
-
-    expect(response.body.error).toBeDefined();
-  });
-
-  test('PATCH /api/v1/users/:id ignores email even if included in the body', async () => {
-    const { body: created } = await createUser({
-      email: 'original@example.com',
-      display_name: null,
-      auth_provider_id: null,
-      timezone: 'America/Vancouver',
+        expect(res.body.id).toBe(TEST_IDS.user1);
+        expect(res.body).not.toHaveProperty('auth_provider_id');
+        expect(res.body).not.toHaveProperty('deleted');
+        expect(res.body).not.toHaveProperty('deleted_at');
+      });
     });
 
-    const response = await request(BASE_URL)
-      .patch(`/api/v1/users/${created.id}`)
-      .send({ email: 'hacked@evil.com', display_name: 'New Name' })
-      .expect(200);
+    describe('PATCH', () => {
+      // user1 is shared across the file, so put it back after each test
+      afterEach(async () => {
+        await request(BASE_URL)
+          .patch(userUrl(TEST_IDS.user1))
+          .set(auth)
+          .send({ display_name: null, timezone: 'UTC' });
+      });
 
-    expect(response.body).toEqual(
-      expect.objectContaining({
-        email: 'original@example.com',
-        display_name: 'New Name',
-      }),
-    );
-  });
+      test('updates display_name and omits internal fields', async () => {
+        const res = await request(BASE_URL)
+          .patch(userUrl(TEST_IDS.user1))
+          .set(auth)
+          .send({ display_name: 'Updated Name' })
+          .expect(200);
 
-  test('PATCH /api/v1/users/:id returns 400 for invalid timezone', async () => {
-    const { body: created } = await createUser({
-      email: 'patch-bad-timezone@example.com',
-      display_name: null,
-      auth_provider_id: null,
-      timezone: 'America/Vancouver',
+        expect(res.body.display_name).toBe('Updated Name');
+        expect(res.body).not.toHaveProperty('auth_provider_id');
+      });
+
+      test('ignores email and auth_provider_id in the body', async () => {
+        const before = await request(BASE_URL).get(userUrl(TEST_IDS.user1)).set(auth).expect(200);
+
+        const res = await request(BASE_URL)
+          .patch(userUrl(TEST_IDS.user1))
+          .set(auth)
+          .send({
+            email: 'hacked@evil.com',
+            auth_provider_id: 'evil-sub',
+            display_name: 'New Name',
+          })
+          .expect(200);
+
+        expect(res.body.email).toBe(before.body.email);
+        expect(res.body.display_name).toBe('New Name');
+
+        // still authenticates as the same user, so the sub was not overwritten
+        await request(BASE_URL).get(userUrl(TEST_IDS.user1)).set(auth).expect(200);
+      });
+
+      test('returns 400 for an invalid timezone', async () => {
+        const res = await request(BASE_URL)
+          .patch(userUrl(TEST_IDS.user1))
+          .set(auth)
+          .send({ timezone: 'Not/A/Real/Zone' })
+          .expect(400);
+
+        expect(res.body.error).toBe('Invalid timezone');
+      });
     });
 
-    const response = await request(BASE_URL)
-      .patch(`/api/v1/users/${created.id}`)
-      .send({ timezone: 'Not/A/Real/Zone' })
-      .expect(400);
-
-    expect(response.body.error).toBe('Invalid timezone');
-  });
-
-  test('DELETE /api/v1/users/:id deletes a user', async () => {
-    const { body: created } = await createUser({
-      email: 'to-be-deleted-2@example.com',
-      display_name: null,
-      auth_provider_id: null,
-      timezone: 'America/Vancouver',
-    });
-
-    await request(BASE_URL).delete(`/api/v1/users/${created.id}`).expect(204);
-  });
-
-  test('DELETE /api/v1/users/:id returns 404 for user not found', async () => {
-    const response = await request(BASE_URL)
-      .delete(`/api/v1/users/${TEST_IDS.userNonExistent}`)
-      .expect(404);
-
-    expect(response.body.error).toBeDefined();
-  });
-
-  test('DELETE /api/v1/users/:id returns 400 for already deleted user', async () => {
-    const { body: created } = await createUser({
-      email: 'to-be-deleted-3@example.com',
-      display_name: null,
-      auth_provider_id: null,
-      timezone: 'America/Vancouver',
-    });
-
-    await request(BASE_URL).delete(`/api/v1/users/${created.id}`).expect(204);
-
-    const response = await request(BASE_URL).delete(`/api/v1/users/${created.id}`).expect(400);
-
-    expect(response.body.error).toBeDefined();
+    // DELETE success / already-deleted paths: needs the second Cognito test user
+    // (see backlog). Service-level behaviour is covered by the unit tests.
   });
 
   // exception: test atomicity of createUser in user.service.ts

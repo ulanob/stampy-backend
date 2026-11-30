@@ -12,8 +12,15 @@ export type StampCardEventService = {
     fields: CreateStampCardEventInput,
     executor?: Executor,
   ): Promise<StampCardEvent>;
-  getStampCardEventsByStampCardID(stamp_card_id: string): Promise<StampCardEvent[]>;
-  getStampCardEventByRequestID(request_id: string): Promise<StampCardEvent | null>;
+  getStampCardEventsByStampCardID(
+    stamp_card_id: string,
+    user_id: string,
+  ): Promise<StampCardEvent[]>;
+  getStampCardEventByRequestID(
+    request_id: string,
+    stamp_card_id: string,
+    user_id: string,
+  ): Promise<StampCardEvent | null>;
   getAllStampCardEventsByUserID(user_id: string): Promise<StampCardEvent[]>;
 };
 
@@ -26,20 +33,30 @@ export function createStampCardEventService(
     async createStampCardEvent(fields, executor?: Executor): Promise<StampCardEvent> {
       validateUUID(fields.stamp_card_id);
       requireFields(fields, ['user_id', 'stamp_card_id', 'request_id', 'type', 'quantity']);
+      validateUUID(fields.user_id);
 
       const run = async (client: Executor): Promise<StampCardEvent> => {
-        // idempotency check
+        // idempotency: a replay is only honoured for the same user and the same card
         if (fields.request_id) {
           const existing = await stampCardEventDAO.getStampCardEventByRequestID(
             fields.request_id,
             client,
           );
-          if (existing) return existing;
+          if (existing) {
+            if (
+              existing.user_id !== fields.user_id ||
+              existing.stamp_card_id !== fields.stamp_card_id
+            ) {
+              throw new ValidationError('request_id has already been used');
+            }
+            return existing;
+          }
         }
 
-        // check card
         const card = await stampCardDAO.getStampCardByID(fields.stamp_card_id, false, client);
-        if (!card) throw new NotFoundError('Could not find stamp card');
+        // same error for "missing" and "not yours", so IDs can't be probed for existence
+        if (!card || card.user_id !== fields.user_id)
+          throw new NotFoundError('Could not find stamp card');
 
         // handle stamp card event types
         const NO_ADD_STATUSES: StampCardStatus[] = [
@@ -147,16 +164,24 @@ export function createStampCardEventService(
       return executor ? run(executor) : withTransaction(pool, run);
     },
 
-    async getStampCardEventByRequestID(request_id: string): Promise<StampCardEvent | null> {
+    async getStampCardEventByRequestID(request_id, stamp_card_id, user_id) {
       validateUUID(request_id);
-      const fetchedEvent = await stampCardEventDAO.getStampCardEventByRequestID(request_id);
-      return fetchedEvent ? fetchedEvent : null;
+      validateUUID(stamp_card_id);
+      validateUUID(user_id);
+
+      const event = await stampCardEventDAO.getStampCardEventByRequestID(request_id);
+      if (!event || event.user_id !== user_id || event.stamp_card_id !== stamp_card_id) return null;
+      return event;
     },
 
-    async getStampCardEventsByStampCardID(stamp_card_id: string): Promise<StampCardEvent[]> {
+    async getStampCardEventsByStampCardID(stamp_card_id, user_id) {
       validateUUID(stamp_card_id);
-      const fetchedEvents = await stampCardEventDAO.getStampCardEventsByStampCardID(stamp_card_id);
-      return fetchedEvents;
+      validateUUID(user_id);
+
+      const card = await stampCardDAO.getStampCardByID(stamp_card_id);
+      if (!card || card.user_id !== user_id) throw new NotFoundError('Could not find stamp card');
+
+      return stampCardEventDAO.getStampCardEventsByStampCardID(stamp_card_id);
     },
 
     async getAllStampCardEventsByUserID(user_id: string): Promise<StampCardEvent[]> {

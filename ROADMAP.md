@@ -53,14 +53,24 @@ Branch: `feat/check-in`
 
 Branches: `feat/auth-jwt` first, then one branch per remaining step.
 
-- [ ] **Stampy AWS account:** dedicated account, root MFA, admin identity (IAM Identity Center), budget alert before creating anything, AWS CLI configured. Region `ca-central-1`.
-- [ ] **Cognito user pool:**
-  - Email is the sign-in identifier and a required attribute (both are fixed after creation); self-registration on.
-  - Hosted domain, plus a public app client (no secret): SRP and refresh flows, `USER_PASSWORD_AUTH` for dev only, OAuth authorization code grant with PKCE, scopes `openid email profile`.
-  - Add `COGNITO_REGION`, `COGNITO_USER_POOL_ID` and `COGNITO_APP_CLIENT_ID` to `.env.example`.
-- [ ] **JWT verification middleware** (`aws-jwt-verify`, access tokens, verifier injected so tests can fake it). No route changes in the first commit.
-- [ ] **Lazy user creation:** on the first authenticated request, create the `users` row with the Cognito `sub` in `auth_provider_id`. Replaces the `// TODO: set from Cognito` placeholders.
-- [ ] **Take `user_id` from the token, not the request body** (including `POST /locations/:id/check-in`), and scope every resource to the authenticated user.
+- [x] **Stampy AWS account:** dedicated `stampy-dev` account, region `ca-central-1`. 
+- [x] **Cognito user pool:** email sign-in, public app client (SRP/refresh, `USER_PASSWORD_AUTH` dev only, code grant + PKCE).
+  - [x] `COGNITO_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID` are in `.env.example` (`cognitoConfig` reads only the pool ID and client ID; the region is read by the test helper)
+- [x] **JWT verification** (`aws-jwt-verify`, access tokens, verifier injected so tests can fake it)
+  - `token-verifier.ts` maps only token errors to 401 (allowlist). Infra failures (e.g. JWKS fetch) surface as 500s.
+- [x] **Lazy user creation:** `getOrCreateUserByAuthId(sub)`, race-safe, rejects soft-deleted users with 403. `users.email` is nullable; `auth_provider_id` has a partial unique index.
+- [x] **`requireAuth(request)` helper + `GET /api/v1/me`:** bearer parse, verify, get-or-create user, trimmed `UserResponse` (no `auth_provider_id`). Applied to `/me` only.
+- [x] **Authenticated integration tests:** `authHeader()` in `src/__tests__/helpers/auth.ts` signs in a dedicated Cognito test user (`USER_PASSWORD_AUTH`) and caches the access token per test file. `testSeed` gives `user1` that user's `sub` as `auth_provider_id`.
+- [x] **Take `user_id` from the token, not the request body**, and scope every resource to the authenticated user. One commit per slice:
+  - [x] `POST /locations/:id/check-in` (user from `requireAuth`, body `user_id` ignored)
+  - [x] `/users/:userId/...` routes (`requireSelf`, `toUserResponse`, preferences PATCH allowlisted)
+  - [x] Cards and events, then notifications
+    - [x] `/stamp-cards/:id` and `/users/:userId/stamp-cards/:cardId` (ownership in the service)
+    - [x] `POST /stamp-cards` (user from the token)
+    - [x] Gift cards: `/gift-cards/:id`, then `POST /gift-cards`
+    - [x] Notifications: `GET /notifications/:id` and `POST /notifications/:id/read`
+    - [x] Card events routes (`user_id` from the token, card ownership check)
+  - [x] Businesses and locations: reads require a token; writes are not exposed over HTTP until there's an admin role
 - [ ] **Google federated login:** Google identity provider on the pool, plus a pre-sign-up Lambda that links a federated identity to an existing email/password user.
 
 **Decisions to hold to**
@@ -68,9 +78,31 @@ Branches: `feat/auth-jwt` first, then one branch per remaining step.
 - Verify access tokens only. The `sub` claim is the identity, never the email.
 - One person has one `sub`. Federated sign-ins are linked to the existing user, not stored as duplicates.
 - Token verification is local (cached JWKS), with no per-request call to Cognito.
+- Auth is a `requireAuth` helper called from routes, not Next.js middleware (handlers need the resolved `User`, and auth is checked where data is accessed).
+- 401 means a bad token; anything else the verifier hits (e.g. JWKS outage) is a 500, so clients don't log users out during an AWS incident.
+- A soft-deleted user is rejected on login (403). Reactivation is a documented future option.
+- API responses about a user go through `toUserResponse` (allowlist), so internal fields don't leak by default.
 - Apple login is not in this phase. It waits for the Apple Developer account in Phase 4.
+- Integration tests use a real Cognito token, not a fake verifier, so the real verification path (JWKS, client ID, token use) is exercised. The `TEST_COGNITO_*` values live only in `.env.test`.
+- Scoping rules: `/users/:userId/...` returns 401 without a token and 403 for a different user (the compare happens before any lookup, so a real user and a made-up UUID look the same). Routes addressed by resource ID return 404 for "not yours", checked in the service, so IDs can't be probed. Create routes take `user_id` from the token.
+- Ownership runs before state checks (e.g. already-deleted), so a non-owner can't learn anything about someone else's card.
+- `/users` has no collection routes: users are created only from a verified token (`getOrCreateUserByAuthId`), so there's no public create or list.
+- Event `request_id` replays are honoured only for the same user and the same card; a different user or card reusing one gets a 400, never someone else's event.
 
----
+**Backlog (from this phase)**
+
+- Admin role, then re-add business and location writes (currently seed or DB only).
+- `PATCH {}` returns a 500 on users, stamp cards and gift cards (the DAO throws a plain `Error`). Add a `ValidationError` check in each service.
+- True idempotency for `POST /gift-cards`: a retried `request_id` now returns 400 and rolls back, but should return the original card.
+- Validate `request_id` and `location_id` formats in the event services (a non-UUID `request_id` or an unknown `location_id` currently reaches Postgres and surfaces as a 500).
+- Second Cognito test user: DELETE `/users/:userId` success path, the soft-deleted 403 test, and cross-user data isolation tests.
+- Extract the `insertOther…` test helpers (now duplicated across four integration test files) into `__tests__/helpers/`.
+- `WWW-Authenticate: Bearer` header on 401 responses.
+- `getOrCreateUserByAuthId` uses a placeholder `timezone: 'UTC'` and skips `validateTimezone`.
+- `cognitoConfig` evaluates at import time. If `next build` fails on missing env vars, switch to a lazy `getCognitoConfig()`.
+- `lib/db.ts` still reads `process.env` directly (move it into config).
+- Unify `seed.ts` (dev) and `testSeed.ts` into one seed. `seed()` also swallows errors, so it exits 0 on failure.
+- No CI yet. Run `npm run check` (format, typecheck, lint, tests) before each commit.
 
 ## Phase 3: Push delivery (backend)
 
@@ -123,6 +155,7 @@ Small and known, deliberately off the current branch.
 - README: replace the "Status & Roadmap" section with a link here; remove the React web app item
 - Allowlist create bodies in the stamp and gift card services (POST currently forwards `notification_time_sent` to the INSERT)
 - Switch Cognito's built-in email sender to SES before launch
+- Disable `ALLOW_USER_PASSWORD_AUTH` on the Cognito app client before launch
 
 ## Deferred (revisit only with a trigger)
 
@@ -138,7 +171,6 @@ Small and known, deliberately off the current branch.
 - One branch per step, rebased on `main` (solo, so no merge commits).
 - Single-line Conventional Commits (`feat:`, `refactor:`, `test:`, `docs:`).
 - `npm run check` (typecheck, lint, tests) passes before every commit.
-- Plan first, then write the code yourself; Claude plans and reviews.
 - YAGNI and Rule of Three: no abstraction until a real need or a third call site.
 - The service layer owns validation; DAOs are pure data access.
 - Gift cards and stamp cards mirror each other structurally.

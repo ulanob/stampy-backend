@@ -7,9 +7,13 @@ import { assertExists, requireFields } from './helpers.service';
 export type StampCardService = {
   createStampCard(fields: CreateStampCardInput): Promise<StampCard>;
   getAllStampCardsByUserId(user_id: string, includeDeleted?: boolean): Promise<StampCard[]>;
-  getStampCardByID(id: string): Promise<StampCard>;
-  updateStampCardByID(id: string, updates: UpdateStampCardInput): Promise<StampCard>;
-  deleteStampCardByID(id: string): Promise<void>;
+  getStampCardByID(id: string, user_id: string): Promise<StampCard>;
+  updateStampCardByID(
+    id: string,
+    user_id: string,
+    updates: UpdateStampCardInput,
+  ): Promise<StampCard>;
+  deleteStampCardByID(id: string, user_id: string): Promise<void>;
 };
 
 export function createStampCardService(
@@ -18,6 +22,19 @@ export function createStampCardService(
   businessDAO: BusinessDAO,
   pool: Pool,
 ): StampCardService {
+  async function loadOwnedCard(id: string, user_id: string, includeDeleted = false) {
+    validateUUID(id);
+    validateUUID(user_id);
+
+    const card = await stampCardDAO.getStampCardByID(id, includeDeleted);
+
+    // Same error for "missing" and "not yours", so IDs can't be probed for existence
+    if (!card || card.user_id !== user_id) {
+      throw new NotFoundError('Could not find stamp card');
+    }
+    return card;
+  }
+
   return {
     async createStampCard(fields: CreateStampCardInput): Promise<StampCard> {
       // check required fields
@@ -43,20 +60,16 @@ export function createStampCardService(
       return stampCardDAO.getAllStampCardsByUserID(user_id, includeDeleted);
     },
 
-    async getStampCardByID(id: string): Promise<StampCard> {
-      validateUUID(id);
-
-      const fetchedStampCard = await stampCardDAO.getStampCardByID(id);
-
-      if (!fetchedStampCard) {
-        throw new NotFoundError('Could not find stamp card');
-      }
-
-      return fetchedStampCard;
+    async getStampCardByID(id: string, user_id: string): Promise<StampCard> {
+      return loadOwnedCard(id, user_id);
     },
 
-    async updateStampCardByID(id: string, updates: UpdateStampCardInput): Promise<StampCard> {
-      validateUUID(id);
+    async updateStampCardByID(
+      id: string,
+      user_id: string,
+      updates: UpdateStampCardInput,
+    ): Promise<StampCard> {
+      await loadOwnedCard(id, user_id);
 
       const safeUpdates: UpdateStampCardInput = {
         nickname: updates.nickname,
@@ -69,23 +82,17 @@ export function createStampCardService(
       };
 
       const updatedStampCard = await stampCardDAO.updateStampCardByID(id, safeUpdates);
-
       if (!updatedStampCard) {
-        throw new NotFoundError('Could not update StampCard');
+        throw new NotFoundError('Could not find stamp card');
       }
-
       return updatedStampCard;
     },
 
-    async deleteStampCardByID(id: string): Promise<void> {
-      validateUUID(id);
+    async deleteStampCardByID(id: string, user_id: string): Promise<void> {
+      // includeDeleted = true so an already-deleted card is a 400, not a 404
+      const card = await loadOwnedCard(id, user_id, true);
 
-      const fetchedStampCard = await stampCardDAO.getStampCardByID(id, true);
-      if (!fetchedStampCard) {
-        throw new NotFoundError('Could not find stamp card to delete');
-      }
-
-      if (fetchedStampCard.deleted) {
+      if (card.deleted) {
         throw new ValidationError('StampCard already deleted');
       }
 

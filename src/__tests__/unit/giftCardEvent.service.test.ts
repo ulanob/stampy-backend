@@ -26,6 +26,9 @@ describe('giftCardEventService.createGiftCardEvent', () => {
     location_id: null,
   };
 
+  const otherUserId = 'a1b2c3d4-0000-0000-0000-000000000099';
+  const otherCardId = 'a1b2c3d4-0000-0000-0000-000000000098';
+
   beforeEach(() => {
     mockClient = { query: vi.fn().mockResolvedValue({ rows: [] }), release: vi.fn() };
     mockPool = { connect: vi.fn().mockResolvedValue(mockClient) };
@@ -53,7 +56,7 @@ describe('giftCardEventService.createGiftCardEvent', () => {
   }
 
   it('returns the existing event when request_id was already processed', async () => {
-    const existing = { id: 'existing-event' };
+    const existing = { id: 'existing-event', user_id: baseCard.user_id, gift_card_id: baseCard.id };
     (giftCardEventDAO.getGiftCardEventByRequestID as any).mockResolvedValue(existing);
 
     const result = await service().createGiftCardEvent({
@@ -239,6 +242,113 @@ describe('giftCardEventService.createGiftCardEvent', () => {
         { status: 'active' },
         externalClient,
       );
+    });
+  });
+
+  describe('ownership', () => {
+    const input = {
+      ...baseFields,
+      request_id: 'req-own',
+      type: 'balance_added' as const,
+      amount: 10,
+    };
+
+    it("throws NotFoundError and writes nothing for another user's card", async () => {
+      await expect(
+        service().createGiftCardEvent({ ...input, user_id: otherUserId }),
+      ).rejects.toThrow(NotFoundError);
+
+      expect(giftCardEventDAO.createGiftCardEvent).not.toHaveBeenCalled();
+      expect(giftCardDAO.updateGiftCardByID).not.toHaveBeenCalled();
+    });
+
+    it('gives the same message for a missing card and a card owned by someone else', async () => {
+      const notYours = await service()
+        .createGiftCardEvent({ ...input, user_id: otherUserId })
+        .catch((e) => e);
+      (giftCardDAO.getGiftCardByID as any).mockResolvedValue(null);
+      const missing = await service()
+        .createGiftCardEvent(input)
+        .catch((e) => e);
+
+      expect(notYours.message).toBe(missing.message);
+    });
+
+    it('rejects a replayed request_id that belongs to another user', async () => {
+      (giftCardEventDAO.getGiftCardEventByRequestID as any).mockResolvedValue({
+        id: 'theirs',
+        user_id: otherUserId,
+        gift_card_id: baseCard.id,
+      });
+
+      await expect(service().createGiftCardEvent(input)).rejects.toThrow(ValidationError);
+      expect(giftCardEventDAO.createGiftCardEvent).not.toHaveBeenCalled();
+    });
+
+    it('rejects a replayed request_id that belongs to a different card', async () => {
+      (giftCardEventDAO.getGiftCardEventByRequestID as any).mockResolvedValue({
+        id: 'other-card-event',
+        user_id: baseCard.user_id,
+        gift_card_id: otherCardId,
+      });
+
+      await expect(service().createGiftCardEvent(input)).rejects.toThrow(ValidationError);
+    });
+  });
+
+  describe('getGiftCardEventsByGiftCardID', () => {
+    it('returns events for the card owner', async () => {
+      (giftCardEventDAO.getGiftCardEventsByGiftCardID as any).mockResolvedValue([{ id: 'e1' }]);
+      const result = await service().getGiftCardEventsByGiftCardID(baseCard.id, baseCard.user_id);
+      expect(result).toEqual([{ id: 'e1' }]);
+    });
+
+    it("throws NotFoundError for another user's card, without reading events", async () => {
+      await expect(
+        service().getGiftCardEventsByGiftCardID(baseCard.id, otherUserId),
+      ).rejects.toThrow(NotFoundError);
+      expect(giftCardEventDAO.getGiftCardEventsByGiftCardID).not.toHaveBeenCalled();
+    });
+
+    it("throws NotFoundError when the card doesn't exist", async () => {
+      (giftCardDAO.getGiftCardByID as any).mockResolvedValue(null);
+      await expect(
+        service().getGiftCardEventsByGiftCardID(baseCard.id, baseCard.user_id),
+      ).rejects.toThrow(NotFoundError);
+    });
+  });
+
+  describe('getGiftCardEventByRequestID', () => {
+    const reqId = 'a1b2c3d4-0000-0000-0000-0000000000aa';
+    const event = { id: 'e1', user_id: baseCard.user_id, gift_card_id: baseCard.id };
+
+    beforeEach(() => {
+      (giftCardEventDAO.getGiftCardEventByRequestID as any).mockResolvedValue(event);
+    });
+
+    it('returns the event for the matching user and card', async () => {
+      expect(
+        await service().getGiftCardEventByRequestID(reqId, baseCard.id, baseCard.user_id),
+      ).toBe(event);
+    });
+
+    it('returns null for another user', async () => {
+      expect(
+        await service().getGiftCardEventByRequestID(reqId, baseCard.id, otherUserId),
+      ).toBeNull();
+    });
+
+    it('returns null when the event is on a different card', async () => {
+      expect(
+        await service().getGiftCardEventByRequestID(reqId, otherCardId, baseCard.user_id),
+      ).toBeNull();
+    });
+
+    it('returns null when no event exists', async () => {
+      (giftCardEventDAO.getGiftCardEventByRequestID as any).mockResolvedValue(null);
+      expect(
+        await service().getGiftCardEventByRequestID(reqId, baseCard.id, baseCard.user_id),
+      ).toBeNull();
     });
   });
 });

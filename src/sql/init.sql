@@ -12,7 +12,7 @@ DROP TABLE IF EXISTS users;
 CREATE TABLE users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     display_name TEXT NULL,
-    email TEXT NOT NULL UNIQUE,
+    email TEXT NULL UNIQUE,
     auth_provider_id TEXT NULL,
     timezone TEXT NOT NULL DEFAULT 'UTC',
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
@@ -20,6 +20,9 @@ CREATE TABLE users (
     deleted BOOLEAN NOT NULL DEFAULT false,
     deleted_at TIMESTAMP WITH TIME ZONE NULL
 );
+
+CREATE UNIQUE INDEX users_auth_provider_id_idx
+  ON users (auth_provider_id) WHERE auth_provider_id IS NOT NULL;
 
 -- USER NOTIFICATION PREFERENCES (one-to-one)
 CREATE TABLE user_notification_preferences (

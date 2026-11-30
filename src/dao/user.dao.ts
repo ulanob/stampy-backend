@@ -8,6 +8,7 @@ export type UserDAO = {
   createUser(fields: CreateUserInput, executor: Executor): Promise<User>;
   getAllUsers(includeDeleted?: boolean): Promise<User[]>;
   getUserByID(id: string, includeDeleted?: boolean): Promise<User | null>;
+  getUserByAuthProviderID(auth_provider_id: string, includeDeleted?: boolean): Promise<User | null>;
   updateUserByID(id: string, updates: UpdateUserInput): Promise<User | null>;
   deleteUserByID(id: string): Promise<void>;
 };
@@ -25,7 +26,12 @@ export function createUserDAO(pool: Pool): UserDAO {
       RETURNING
         ${userColumns}`;
 
-      const inputs = [fields.display_name, fields.email, fields.auth_provider_id, fields.timezone];
+      const inputs = [
+        fields.display_name,
+        fields.email ?? null,
+        fields.auth_provider_id,
+        fields.timezone,
+      ];
 
       const result = await executor.query(sqlString, inputs);
 
@@ -54,6 +60,24 @@ export function createUserDAO(pool: Pool): UserDAO {
       `;
 
       const result = await pool.query(sqlString, [id]);
+      const row = result.rows[0];
+      if (!row) return null;
+
+      return mapDbRowToUser(row);
+    },
+
+    async getUserByAuthProviderID(
+      auth_provider_id: string,
+      includeDeleted: boolean = false,
+    ): Promise<User | null> {
+      const sqlString = `
+        SELECT ${userColumns}
+        FROM ${userTableName}
+        WHERE auth_provider_id = $1
+        ${includeDeleted ? '' : 'AND deleted = false'}
+      `;
+
+      const result = await pool.query(sqlString, [auth_provider_id]);
       const row = result.rows[0];
       if (!row) return null;
 

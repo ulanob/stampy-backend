@@ -1,44 +1,56 @@
-import { stampCardEventService } from '@/src/composition';
+import { requireAuth, stampCardEventService } from '@/src/composition';
 import { CreateStampCardEventInput } from '@/src/models/stamp-card-event.model';
-import { handleRouteError } from '@/src/utils/validators';
+import { handleRouteError, validateUUID } from '@/src/utils/validators';
 import { NextResponse } from 'next/server';
 
-export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  try {
-    const { id } = await params;
+type Ctx = { params: Promise<{ id: string }> };
 
-    const { searchParams } = new URL(request.url);
-    const requestId = searchParams.get('request_id');
+export async function GET(request: Request, { params }: Ctx) {
+  try {
+    const user = await requireAuth(request); // 401 first
+    const { id } = await params;
+    const cardId = id.trim();
+    validateUUID(cardId);
+
+    const requestId = new URL(request.url).searchParams.get('request_id');
 
     if (requestId) {
-      const event = await stampCardEventService.getStampCardEventByRequestID(requestId);
+      const event = await stampCardEventService.getStampCardEventByRequestID(
+        requestId,
+        cardId,
+        user.id,
+      );
       if (!event) {
         return NextResponse.json({ error: 'Stamp card event not found' }, { status: 404 });
       }
       return NextResponse.json(event, { status: 200 });
     }
 
-    const stampCardEvents = await stampCardEventService.getStampCardEventsByStampCardID(id);
-    return NextResponse.json(stampCardEvents, { status: 200 });
+    const events = await stampCardEventService.getStampCardEventsByStampCardID(cardId, user.id);
+    return NextResponse.json(events, { status: 200 });
   } catch (error) {
-    return handleRouteError(error, 'GET /api/v1/stamp-cards/[id]/stamp-events');
+    return handleRouteError(error, 'GET /api/v1/stamp-cards/[id]/stamp-card-events');
   }
 }
 
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function POST(request: Request, { params }: Ctx) {
   try {
-    const { id: stamp_card_id } = await params;
+    const user = await requireAuth(request);
+    const { id } = await params;
+    validateUUID(id.trim());
 
-    const body: CreateStampCardEventInput = await request.json();
+    const body: Omit<CreateStampCardEventInput, 'user_id' | 'stamp_card_id'> = await request.json();
 
-    const createdStampCardEvent = await stampCardEventService.createStampCardEvent({
+    // user_id and stamp_card_id come last so body values can't override them
+    const created = await stampCardEventService.createStampCardEvent({
       ...body,
-      stamp_card_id,
+      stamp_card_id: id.trim(),
+      user_id: user.id,
       quantity: body.quantity ?? 1,
     });
 
-    return NextResponse.json(createdStampCardEvent, { status: 201 });
+    return NextResponse.json(created, { status: 201 });
   } catch (error) {
-    return handleRouteError(error, 'POST /api/v1/stamp-cards/[id]/stamp-events');
+    return handleRouteError(error, 'POST /api/v1/stamp-cards/[id]/stamp-card-events');
   }
 }

@@ -16,8 +16,12 @@ export type GiftCardEventService = {
     fields: CreateGiftCardEventInput,
     executor?: Executor,
   ): Promise<GiftCardEvent>;
-  getGiftCardEventsByGiftCardID(gift_card_id: string): Promise<GiftCardEvent[]>;
-  getGiftCardEventByRequestID(request_id: string): Promise<GiftCardEvent | null>;
+  getGiftCardEventsByGiftCardID(gift_card_id: string, user_id: string): Promise<GiftCardEvent[]>;
+  getGiftCardEventByRequestID(
+    request_id: string,
+    gift_card_id: string,
+    user_id: string,
+  ): Promise<GiftCardEvent | null>;
   getAllGiftCardEventsByUserID(user_id: string): Promise<GiftCardEvent[]>;
 };
 
@@ -39,18 +43,29 @@ export function createGiftCardEventService(
       }
 
       const run = async (client: Executor): Promise<GiftCardEvent> => {
-        // idempotency check
+        // idempotency: a replay is only honoured for the same user and the same card
         if (fields.request_id) {
           const existing = await giftCardEventDAO.getGiftCardEventByRequestID(
             fields.request_id,
             client,
           );
-          if (existing) return existing;
+          if (existing) {
+            if (
+              existing.user_id !== fields.user_id ||
+              existing.gift_card_id !== fields.gift_card_id
+            ) {
+              throw new ValidationError('request_id has already been used');
+            }
+            return existing;
+          }
         }
 
         // check card
         const card = await giftCardDAO.getGiftCardByID(fields.gift_card_id, false, client);
-        if (!card) throw new NotFoundError('Could not find gift card');
+        // same error for "missing" and "not yours", so IDs can't be probed for existence
+        if (!card || card.user_id !== fields.user_id) {
+          throw new NotFoundError('Could not find gift card');
+        }
 
         // handle gift card event types
         const NO_ADD_STATUSES: GiftCardStatus[] = ['expired', 'cancelled'];
@@ -96,28 +111,38 @@ export function createGiftCardEventService(
       return executor ? run(executor) : withTransaction(pool, run);
     },
 
-    async getGiftCardEventByRequestID(request_id: string): Promise<GiftCardEvent | null> {
+    async getGiftCardEventByRequestID(
+      request_id: string,
+      gift_card_id: string,
+      user_id: string,
+    ): Promise<GiftCardEvent | null> {
       validateUUID(request_id);
+      validateUUID(gift_card_id);
+      validateUUID(user_id);
 
-      const fetchedEvent = await giftCardEventDAO.getGiftCardEventByRequestID(request_id);
+      const event = await giftCardEventDAO.getGiftCardEventByRequestID(request_id);
+      if (!event || event.user_id !== user_id || event.gift_card_id !== gift_card_id) return null;
 
-      return fetchedEvent ? fetchedEvent : null;
+      return event;
     },
 
-    async getGiftCardEventsByGiftCardID(gift_card_id: string): Promise<GiftCardEvent[]> {
+    async getGiftCardEventsByGiftCardID(
+      gift_card_id: string,
+      user_id: string,
+    ): Promise<GiftCardEvent[]> {
       validateUUID(gift_card_id);
+      validateUUID(user_id);
 
-      const fetchedEvents = await giftCardEventDAO.getGiftCardEventsByGiftCardID(gift_card_id);
+      const card = await giftCardDAO.getGiftCardByID(gift_card_id);
+      if (!card || card.user_id !== user_id) throw new NotFoundError('Could not find gift card');
 
-      return fetchedEvents;
+      return giftCardEventDAO.getGiftCardEventsByGiftCardID(gift_card_id);
     },
 
     async getAllGiftCardEventsByUserID(user_id: string): Promise<GiftCardEvent[]> {
       validateUUID(user_id);
 
-      const fetchedEvents = await giftCardEventDAO.getAllGiftCardEventsByUserID(user_id);
-
-      return fetchedEvents;
+      return giftCardEventDAO.getAllGiftCardEventsByUserID(user_id);
     },
   };
 }

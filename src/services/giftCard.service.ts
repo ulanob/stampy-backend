@@ -13,9 +13,9 @@ import { GiftCardEventService } from './giftCardEvent.service';
 export type GiftCardService = {
   createGiftCard(fields: CreateGiftCardRequestBody): Promise<GiftCard>;
   getAllGiftCardsByUserId(user_id: string, includeDeleted?: boolean): Promise<GiftCard[]>;
-  getGiftCardByID(id: string, includeDeleted?: boolean): Promise<GiftCard>;
-  updateGiftCardByID(id: string, updates: UpdateGiftCardInput): Promise<GiftCard>;
-  deleteGiftCardByID(id: string): Promise<void>;
+  getGiftCardByID(id: string, user_id: string): Promise<GiftCard>;
+  updateGiftCardByID(id: string, user_id: string, updates: UpdateGiftCardInput): Promise<GiftCard>;
+  deleteGiftCardByID(id: string, user_id: string): Promise<void>;
 };
 
 export function createGiftCardService(
@@ -25,6 +25,18 @@ export function createGiftCardService(
   giftCardEventService: GiftCardEventService,
   pool: Pool,
 ): GiftCardService {
+  async function loadOwnedCard(id: string, user_id: string, includeDeleted = false) {
+    validateUUID(id);
+    validateUUID(user_id);
+
+    const card = await giftCardDAO.getGiftCardByID(id, includeDeleted);
+
+    // Same error for "missing" and "not yours", so IDs can't be probed for existence
+    if (!card || card.user_id !== user_id) {
+      throw new NotFoundError('Could not find gift card');
+    }
+    return card;
+  }
   return {
     async createGiftCard(fields: CreateGiftCardRequestBody): Promise<GiftCard> {
       // check required card create fields
@@ -73,20 +85,16 @@ export function createGiftCardService(
       return giftCardDAO.getAllGiftCardsByUserID(user_id, includeDeleted);
     },
 
-    async getGiftCardByID(id: string, includeDeleted: boolean = false): Promise<GiftCard> {
-      validateUUID(id);
-
-      const fetchedGiftCard = await giftCardDAO.getGiftCardByID(id, includeDeleted);
-
-      if (!fetchedGiftCard) {
-        throw new NotFoundError('Could not find gift card');
-      }
-
-      return fetchedGiftCard;
+    async getGiftCardByID(id: string, user_id: string): Promise<GiftCard> {
+      return loadOwnedCard(id, user_id);
     },
 
-    async updateGiftCardByID(id: string, updates: UpdateGiftCardInput): Promise<GiftCard> {
-      validateUUID(id);
+    async updateGiftCardByID(
+      id: string,
+      user_id: string,
+      updates: UpdateGiftCardInput,
+    ): Promise<GiftCard> {
+      await loadOwnedCard(id, user_id);
 
       const safeUpdates: UpdateGiftCardInput = {
         nickname: updates.nickname,
@@ -99,23 +107,17 @@ export function createGiftCardService(
       };
 
       const updatedGiftCard = await giftCardDAO.updateGiftCardByID(id, safeUpdates);
-
       if (!updatedGiftCard) {
-        throw new NotFoundError('Could not update GiftCard');
+        throw new NotFoundError('Could not find gift card');
       }
-
       return updatedGiftCard;
     },
 
-    async deleteGiftCardByID(id: string): Promise<void> {
-      validateUUID(id);
+    async deleteGiftCardByID(id: string, user_id: string): Promise<void> {
+      // includeDeleted = true so an already-deleted card is a 400, not a 404
+      const card = await loadOwnedCard(id, user_id, true);
 
-      const fetchedGiftCard = await giftCardDAO.getGiftCardByID(id, true);
-      if (!fetchedGiftCard) {
-        throw new NotFoundError('Could not find gift card to delete');
-      }
-
-      if (fetchedGiftCard.deleted) {
+      if (card.deleted) {
         throw new ValidationError('Gift card already deleted');
       }
 

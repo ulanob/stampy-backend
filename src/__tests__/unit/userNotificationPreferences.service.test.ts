@@ -142,5 +142,42 @@ describe('userNotificationPreferencesService', () => {
         }),
       ).rejects.toThrow(NotFoundError);
     });
+
+    it('strips unknown keys before calling the DAO', async () => {
+      await service().updateUserNotificationPreferencesByUserID(validUserId, {
+        notifications_enabled: false,
+        daily_notification_counter: 99,
+        id: 'x',
+      } as any);
+
+      expect(
+        userNotificationPreferencesDAO.updateUserNotificationPreferencesByUserID,
+      ).toHaveBeenCalledWith(
+        validUserId,
+        expect.not.objectContaining({
+          daily_notification_counter: expect.anything(),
+          id: expect.anything(),
+        }),
+      );
+
+      const passed = (
+        userNotificationPreferencesDAO.updateUserNotificationPreferencesByUserID as any
+      ).mock.calls[0][1];
+      expect(Object.keys(passed).filter((k) => passed[k] !== undefined)).toEqual([
+        'notifications_enabled',
+      ]);
+    });
+
+    it('throws ValidationError when the body has only unknown keys, without calling the DAO', async () => {
+      await expect(
+        service().updateUserNotificationPreferencesByUserID(validUserId, {
+          daily_notification_counter: 99,
+        } as any),
+      ).rejects.toThrow(ValidationError);
+
+      expect(
+        userNotificationPreferencesDAO.updateUserNotificationPreferencesByUserID,
+      ).not.toHaveBeenCalled();
+    });
   });
 });

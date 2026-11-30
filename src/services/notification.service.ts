@@ -4,25 +4,30 @@ import { NotFoundError, validateUUID } from '../utils/validators';
 import { assertExists } from './helpers.service';
 
 export type NotificationService = {
-  getNotificationByID(id: string): Promise<Notification>;
+  getNotificationByID(id: string, user_id: string): Promise<Notification>;
   getAllNotificationsByUserID(user_id: string): Promise<Notification[]>;
-  markNotificationAsRead(id: string): Promise<Notification>;
+  markNotificationAsRead(id: string, user_id: string): Promise<Notification>;
 };
 
 export function createNotificationService(
   notificationDAO: NotificationDAO,
   userDAO: UserDAO,
 ): NotificationService {
+  async function loadOwnedNotification(id: string, user_id: string) {
+    validateUUID(id);
+    validateUUID(user_id);
+
+    const notification = await notificationDAO.getNotificationByID(id);
+
+    // Same error for "missing" and "not yours", so IDs can't be probed for existence
+    if (!notification || notification.user_id !== user_id) {
+      throw new NotFoundError('Could not find notification');
+    }
+    return notification;
+  }
   return {
-    async getNotificationByID(id: string): Promise<Notification> {
-      validateUUID(id);
-      const fetchedNotification = await notificationDAO.getNotificationByID(id);
-
-      if (!fetchedNotification) {
-        throw new NotFoundError('Could not find notification');
-      }
-
-      return fetchedNotification;
+    async getNotificationByID(id: string, user_id: string): Promise<Notification> {
+      return loadOwnedNotification(id, user_id);
     },
 
     async getAllNotificationsByUserID(user_id: string): Promise<Notification[]> {
@@ -35,14 +40,14 @@ export function createNotificationService(
       return fetchedNotifications;
     },
 
-    async markNotificationAsRead(id: string): Promise<Notification> {
+    async markNotificationAsRead(id: string, user_id: string): Promise<Notification> {
       // TODO: only allow sent -> read once the pipeline sets 'sent'
-      validateUUID(id);
+      await loadOwnedNotification(id, user_id);
 
       const updated = await notificationDAO.updateNotificationByID(id, { status: 'read' });
 
       if (!updated) {
-        throw new NotFoundError('Could not find notification to mark as read');
+        throw new NotFoundError('Could not find notification');
       }
 
       return updated;

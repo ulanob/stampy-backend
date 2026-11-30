@@ -39,11 +39,11 @@ Stampy solves this with a simple idea: track your cards in one place, and get no
 - **TypeScript** throughout
 - **Docker Compose** - separate local dev and test database containers
 - **Vitest** - unit tests; **Supertest** - integration tests against a running dev server
+- **Amazon Cognito** + aws-jwt-verify - access-token auth
 
 ### Infrastructure (planned)
 
 - **Amazon RDS** - Managed PostgreSQL hosting
-- **Amazon Cognito** - Authentication
 - **EventBridge + Lambda + SNS** - Scheduled push notifications to APNs/FCM
 - **Docker** - Containerisation for local dev and deployment consistency
 
@@ -76,6 +76,7 @@ src/
 │           ├── locations/
 │           │   ├── [id]/route.ts
 │           │   └── route.ts
+│           ├── me/route.ts
 │           ├── notifications/
 │           │   └── [id]/
 │           │       ├── read/route.ts
@@ -137,6 +138,8 @@ src/
 │   ├── user.model.ts
 │   └── index.model.ts       # barrel export
 ├── lib/
+│   ├── auth/                 # authenticate, token-verifier, require-auth, require-self
+│   ├── config.ts             # cognitoConfig
 │   └── db.ts                 # Pool + NUMERIC type parser + withTransaction helper
 ├── sql/
 │   └── init.sql
@@ -146,10 +149,11 @@ src/
 ├── docs/
 │   └── stampy_erd.mmd
 ├── utils/
-│   └── validators.ts          # error classes, validateUUID, handleRouteError
+│   └── validators.ts          # error classes (incl. UnauthorizedError, ForbiddenError), validateUUID, handleRouteError
 └── __tests__/
     ├── integration/           # Supertest, real DB, one file per resource + events
     ├── unit/                  # Vitest, mocked DAOs, one file per service (notification-eligibility/ has one per check)
+    ├── helpers/auth.ts        # authHeader(): real Cognito token, cached per test file
     └── smoke.test.ts
 ```
 
@@ -174,6 +178,8 @@ A few decisions worth explaining, since they shape a lot of the codebase:
 **Timezone handling.** `users.timezone` (IANA string, e.g. `America/Vancouver`) is set client-side at signup via `Intl.DateTimeFormat().resolvedOptions().timeZone` — no location permission required. It's lazily corrected at geofence check-in using `geo-tz` to resolve lat/lng drift.
 
 **Server-controlled status.** Card `status` (`active`/`completed`/`redeemed`/`expired`/`cancelled` for stamp cards; `active`/`expired`/`cancelled` for gift cards) is never client-settable via the generic `PATCH` route — it only changes as a side effect of processing an event. This keeps the event log the single source of truth for _why_ a card reached a given state. Notifications follow the same rule: there is no generic update route. `sent` and `failed` are set server-side as delivery outcomes, and the only client-driven transition is `read`, exposed as a dedicated action (`POST /notifications/:id/read`) with the status hardcoded in the service. Notifications are also never created over HTTP; they're a side effect of a check-in.
+
+**Auth scoping.** Identity comes only from the verified Cognito access token (`requireAuth`), never from the request body or path. `/users/:userId/...` routes compare the path ID to the token user before any lookup and return 403 on mismatch, so a real user and a made-up UUID get the same response. Routes addressed by resource ID (`/stamp-cards/:id`, `/gift-cards/:id`) check ownership in the service and return 404 for "not yours", so IDs can't be probed for existence. Create routes take `user_id` from the token. Ownership is checked before state (e.g. already-deleted), so a non-owner learns nothing about someone else's card. Scoping is rolling out one slice at a time; see `ROADMAP.md` for what's covered.
 
 **Raw SQL, no ORM.** Deliberately skipping an ORM for now. Writing raw SQL builds real understanding of the database layer — joins, transactions, constraints — before reaching for an abstraction.
 
