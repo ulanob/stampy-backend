@@ -383,4 +383,40 @@ describe('stampCardEventService.createStampCardEvent', () => {
       ).toBeNull();
     });
   });
+
+  describe('quantity validation', () => {
+    for (const type of ['stamp_added', 'stamp_removed'] as const) {
+      it.each([0, -1, 1.5, NaN, Infinity, '3'])(
+        `rejects %s as the quantity for ${type}`,
+        async (quantity) => {
+          await expect(
+            service().createStampCardEvent({
+              ...baseFields,
+              request_id: `req-q-${type}`,
+              type,
+              quantity: quantity as any,
+            }),
+          ).rejects.toThrow(ValidationError);
+
+          expect(mockPool.connect).not.toHaveBeenCalled();
+          expect(stampCardEventDAO.createStampCardEvent).not.toHaveBeenCalled();
+        },
+      );
+    }
+
+    for (const type of ['reward_redeemed', 'card_expired', 'card_deleted'] as const) {
+      it.each([1, -1, 0.5])(`rejects %s as the quantity for ${type}`, async (quantity) => {
+        await expect(
+          service().createStampCardEvent({
+            ...baseFields,
+            request_id: `req-q0-${type}`,
+            type,
+            quantity,
+          }),
+        ).rejects.toThrow(ValidationError);
+
+        expect(mockPool.connect).not.toHaveBeenCalled();
+      });
+    }
+  });
 });

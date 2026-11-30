@@ -222,6 +222,21 @@ describe('giftCardEventService.createGiftCardEvent', () => {
         expect(giftCardEventDAO.createGiftCardEvent).not.toHaveBeenCalled();
       });
     }
+
+    for (const type of ['card_expired', 'card_deleted'] as const) {
+      it.each([1, -1, 0.01, NaN])(`rejects %s as the amount for ${type}`, async (amount) => {
+        await expect(
+          service().createGiftCardEvent({
+            ...baseFields,
+            request_id: `req-a0-${type}`,
+            type,
+            amount,
+          }),
+        ).rejects.toThrow(ValidationError);
+
+        expect(mockPool.connect).not.toHaveBeenCalled();
+      });
+    }
   });
 
   describe('executor passthrough', () => {

@@ -46,3 +46,9 @@ export function validatePositiveNumber(value: unknown, fieldName: string): void 
     throw new ValidationError(`${fieldName} must be a positive number`);
   }
 }
+
+export function validatePositiveInteger(value: unknown, fieldName: string): void {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
+    throw new ValidationError(`${fieldName} must be a positive integer`);
+  }
+}

@@ -40,6 +40,8 @@ export function createGiftCardEventService(
 
       if (AMOUNT_EVENT_TYPES.includes(fields.type)) {
         validatePositiveNumber(fields.amount, 'amount');
+      } else if (fields.amount !== 0) {
+        throw new ValidationError(`amount must be 0 for ${fields.type} events`);
       }
 
       const run = async (client: Executor): Promise<GiftCardEvent> => {
