@@ -45,6 +45,7 @@ describe('giftCardService', () => {
       getAllGiftCardsByUserID: vi.fn().mockResolvedValue([baseGiftCard]),
       updateGiftCardByID: vi.fn().mockResolvedValue(baseGiftCard),
       deleteGiftCardByID: vi.fn().mockResolvedValue(undefined),
+      lockGiftCardByID: vi.fn().mockResolvedValue(undefined),
     } as unknown as GiftCardDAO;
 
     userDAO = {

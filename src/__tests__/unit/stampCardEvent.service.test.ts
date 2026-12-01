@@ -48,6 +48,7 @@ describe('stampCardEventService.createStampCardEvent', () => {
       getAllStampCards: vi.fn(),
       getAllStampCardsByUserID: vi.fn(),
       deleteStampCardByID: vi.fn(),
+      lockStampCardByID: vi.fn().mockResolvedValue(undefined),
     } as unknown as StampCardDAO;
   });
 
@@ -418,5 +419,67 @@ describe('stampCardEventService.createStampCardEvent', () => {
         expect(mockPool.connect).not.toHaveBeenCalled();
       });
     }
+  });
+
+  describe('locking', () => {
+    it("locks the owner's card row before the idempotency lookup", async () => {
+      await service().createStampCardEvent({
+        ...baseFields,
+        request_id: 'req-lock',
+        type: 'stamp_added',
+        quantity: 1,
+      });
+
+      expect(stampCardDAO.lockStampCardByID).toHaveBeenCalledWith(
+        baseCard.id,
+        baseCard.user_id,
+        mockClient,
+      );
+
+      const lockOrder = (stampCardDAO.lockStampCardByID as any).mock.invocationCallOrder[0];
+      const lookupOrder = (stampCardEventDAO.getStampCardEventByRequestID as any).mock
+        .invocationCallOrder[0];
+      expect(lockOrder).toBeLessThan(lookupOrder);
+    });
+
+    it('turns a request_id unique-index conflict into a ValidationError', async () => {
+      (stampCardEventDAO.createStampCardEvent as any).mockRejectedValue(
+        Object.assign(new Error('duplicate key'), {
+          code: '23505',
+          constraint: 'stamp_card_events_request_id_idx',
+        }),
+      );
+      // first lookup (inside the transaction) finds nothing; the re-fetch finds the
+      // winner, which belongs to a different card
+      (stampCardEventDAO.getStampCardEventByRequestID as any)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          id: 'winner',
+          user_id: baseCard.user_id,
+          stamp_card_id: 'other-card',
+        });
+
+      await expect(
+        service().createStampCardEvent({
+          ...baseFields,
+          request_id: 'req-conflict',
+          type: 'stamp_added',
+          quantity: 1,
+        }),
+      ).rejects.toThrow(ValidationError);
+    });
+
+    it('does not swallow other errors', async () => {
+      (stampCardEventDAO.createStampCardEvent as any).mockRejectedValue(new Error('boom'));
+
+      await expect(
+        service().createStampCardEvent({
+          ...baseFields,
+          request_id: 'req-boom',
+          type: 'stamp_added',
+          quantity: 1,
+        }),
+      ).rejects.toThrow('boom');
+    });
   });
 });

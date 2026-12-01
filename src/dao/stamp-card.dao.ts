@@ -35,6 +35,7 @@ export type StampCardDAO = {
     now: Date,
     executor: Executor,
   ): Promise<boolean>;
+  lockStampCardByID(id: string, user_id: string, executor: Executor): Promise<void>;
 };
 
 export function createStampCardDAO(pool: Pool): StampCardDAO {
@@ -205,6 +206,16 @@ export function createStampCardDAO(pool: Pool): StampCardDAO {
 
       const result = await executor.query(sqlString, [id, now, observed]);
       return result.rowCount === 1;
+    },
+
+    // Row lock for the rest of the transaction. Separate from the derived getters
+    // because FOR UPDATE can't be combined with GROUP BY. Matches nothing (locks
+    // nothing) if the card isn't this user's; the service's ownership check handles that.
+    async lockStampCardByID(id: string, user_id: string, executor: Executor): Promise<void> {
+      await executor.query(
+        `SELECT id FROM ${stampCardTableName} WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+        [id, user_id],
+      );
     },
   };
 }

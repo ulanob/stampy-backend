@@ -37,6 +37,7 @@ describe('stampCardService', () => {
       getAllStampCardsByUserID: vi.fn().mockResolvedValue([baseCard]),
       updateStampCardByID: vi.fn().mockResolvedValue(baseCard),
       deleteStampCardByID: vi.fn().mockResolvedValue(undefined),
+      lockStampCardByID: vi.fn().mockResolvedValue(undefined),
     } as unknown as StampCardDAO;
 
     userDAO = {

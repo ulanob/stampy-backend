@@ -48,6 +48,7 @@ describe('giftCardEventService.createGiftCardEvent', () => {
       getAllGiftCards: vi.fn(),
       getAllGiftCardsByUserID: vi.fn(),
       deleteGiftCardByID: vi.fn(),
+      lockGiftCardByID: vi.fn().mockResolvedValue(undefined),
     } as unknown as GiftCardDAO;
   });
 
@@ -364,6 +365,67 @@ describe('giftCardEventService.createGiftCardEvent', () => {
       expect(
         await service().getGiftCardEventByRequestID(reqId, baseCard.id, baseCard.user_id),
       ).toBeNull();
+    });
+  });
+  describe('locking', () => {
+    it("locks the owner's card row before the idempotency lookup", async () => {
+      await service().createGiftCardEvent({
+        ...baseFields,
+        request_id: 'req-lock',
+        type: 'balance_added',
+        amount: 12.0,
+      });
+
+      expect(giftCardDAO.lockGiftCardByID).toHaveBeenCalledWith(
+        baseCard.id,
+        baseCard.user_id,
+        mockClient,
+      );
+
+      const lockOrder = (giftCardDAO.lockGiftCardByID as any).mock.invocationCallOrder[0];
+      const lookupOrder = (giftCardEventDAO.getGiftCardEventByRequestID as any).mock
+        .invocationCallOrder[0];
+      expect(lockOrder).toBeLessThan(lookupOrder);
+    });
+
+    it('turns a request_id unique-index conflict into a ValidationError', async () => {
+      (giftCardEventDAO.createGiftCardEvent as any).mockRejectedValue(
+        Object.assign(new Error('duplicate key'), {
+          code: '23505',
+          constraint: 'gift_card_events_request_id_idx',
+        }),
+      );
+      // first lookup (inside the transaction) finds nothing; the re-fetch finds the
+      // winner, which belongs to a different card
+      (giftCardEventDAO.getGiftCardEventByRequestID as any)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          id: 'winner',
+          user_id: baseCard.user_id,
+          gift_card_id: 'other-card',
+        });
+
+      await expect(
+        service().createGiftCardEvent({
+          ...baseFields,
+          request_id: 'req-conflict',
+          type: 'balance_added',
+          amount: 12.0,
+        }),
+      ).rejects.toThrow(ValidationError);
+    });
+
+    it('does not swallow other errors', async () => {
+      (giftCardEventDAO.createGiftCardEvent as any).mockRejectedValue(new Error('boom'));
+
+      await expect(
+        service().createGiftCardEvent({
+          ...baseFields,
+          request_id: 'req-boom',
+          type: 'balance_added',
+          amount: 12.0,
+        }),
+      ).rejects.toThrow('boom');
     });
   });
 });

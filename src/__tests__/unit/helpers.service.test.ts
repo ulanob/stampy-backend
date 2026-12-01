@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { validatePositiveInteger, validatePositiveNumber } from '../../services/helpers.service';
+import {
+  isUniqueViolation,
+  validatePositiveInteger,
+  validatePositiveNumber,
+} from '../../services/helpers.service';
 import { ValidationError } from '../../utils/validators';
 
 describe('validatePositiveNumber', () => {
@@ -37,5 +41,21 @@ describe('validatePositiveInteger', () => {
     expect(() => validatePositiveInteger(0, 'quantity')).toThrow(
       'quantity must be a positive integer',
     );
+  });
+});
+
+describe('isUniqueViolation', () => {
+  it('matches code 23505 on the named constraint', () => {
+    expect(isUniqueViolation({ code: '23505', constraint: 'x_idx' }, 'x_idx')).toBe(true);
+  });
+
+  it.each([
+    [{ code: '23505', constraint: 'other_idx' }],
+    [{ code: '23503', constraint: 'x_idx' }],
+    [new Error('boom')],
+    [null],
+    ['23505'],
+  ])('rejects %j', (err) => {
+    expect(isUniqueViolation(err, 'x_idx')).toBe(false);
   });
 });

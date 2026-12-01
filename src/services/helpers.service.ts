@@ -52,3 +52,9 @@ export function validatePositiveInteger(value: unknown, fieldName: string): void
     throw new ValidationError(`${fieldName} must be a positive integer`);
   }
 }
+
+export function isUniqueViolation(err: unknown, constraint: string): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const { code, constraint: name } = err as { code?: string; constraint?: string };
+  return code === '23505' && name === constraint;
+}
