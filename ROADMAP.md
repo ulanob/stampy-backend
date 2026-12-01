@@ -2,7 +2,7 @@
 
 The full picture, from the current branch through to a deployed v1. Phases are sequential; items inside a phase are roughly ordered. Anything not in the current phase goes to the Backlog, not into the branch.
 
-_Last updated: 2026-11-30_
+_Last updated: 2026-12-01_
 
 **v1 goal:** walk near a saved vendor on an Android phone and receive a push notification about the cards you have there, backed by a deployed AWS stack.
 
@@ -49,11 +49,11 @@ Branch: `feat/check-in`
 
 ---
 
-## Phase 2: Authentication (done except Google login, which follows Phase 2.5)
+## Phase 2: Authentication (done except Google login, which is next)
 
 Branches: `feat/auth-jwt` first, then one branch per remaining step.
 
-- [x] **Stampy AWS account:** dedicated `stampy-dev` account, region `ca-central-1`.
+- [x] **Stampy AWS account:** dedicated `stampy-dev` account, region `ca-central-1`. 
 - [x] **Cognito user pool:** email sign-in, public app client (SRP/refresh, `USER_PASSWORD_AUTH` dev only, code grant + PKCE).
   - [x] `COGNITO_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID` are in `.env.example` (`cognitoConfig` reads only the pool ID and client ID; the region is read by the test helper)
 - [x] **JWT verification** (`aws-jwt-verify`, access tokens, verifier injected so tests can fake it)
@@ -72,7 +72,7 @@ Branches: `feat/auth-jwt` first, then one branch per remaining step.
     - [x] Card events routes (`user_id` from the token, card ownership check)
   - [x] Businesses and locations: reads require a token; writes are not exposed over HTTP until there's an admin role
 - [x] Push `feat/auth-jwt` and open the PR (merged)
-- [ ] **Google federated login:** Google identity provider on the pool, plus a pre-sign-up Lambda that links a federated identity to an existing email/password user. **Scheduled after Phase 2.5**; nothing depends on it until there is a client.
+- [ ] **Google federated login:** Google identity provider on the pool, plus a pre-sign-up Lambda that links a federated identity to an existing email/password user. **Next, now that Phase 2.5 is done**; nothing depends on it until there is a client.
 
 **Decisions to hold to**
 
@@ -94,7 +94,6 @@ Branches: `feat/auth-jwt` first, then one branch per remaining step.
 
 - Admin role, then re-add business and location writes (currently seed or DB only).
 - `PATCH {}` returns a 500 on users, stamp cards and gift cards (the DAO throws a plain `Error`). Add a `ValidationError` check in each service.
-- True idempotency for `POST /gift-cards`: a retried `request_id` now returns 400 and rolls back, but should return the original card.
 - Validate `request_id` and `location_id` formats in the event services (a non-UUID `request_id` or an unknown `location_id` currently reaches Postgres and surfaces as a 500).
 - Second Cognito test user: DELETE `/users/:userId` success path, the soft-deleted 403 test, and cross-user data isolation tests.
 - Extract the `insertOther…` test helpers (now duplicated across four integration test files) into `__tests__/helpers/`.
@@ -107,16 +106,16 @@ Branches: `feat/auth-jwt` first, then one branch per remaining step.
 
 ---
 
-## Phase 2.5: Event integrity hardening (current)
+## Phase 2.5: Event integrity hardening (done)
 
-From the code audit (findings 1, 2, 3, 6). Stamp and gift card event services read state, validate, then insert without locking, so concurrent requests can both pass validation. One branch per step, in this order:
+Stamp and gift card event services read state, validate, then insert without locking, so concurrent requests can both pass validation. One branch per step, in this order:
 
 - [x] `fix/event-validation` (finding 3)
   - Stamp `quantity` must be a positive integer for `stamp_added` and `stamp_removed`, and exactly 0 for `reward_redeemed`, `card_expired`, `card_deleted` (the rule depends on event type).
   - Gift card `amount` stays a positive number for `balance_added` and `balance_redeemed`.
   - Matching `CHECK` constraints in `init.sql`, plus a constraint test per rule.
 - [x] `fix/stamps-needed-validation` (not in the original plan; surfaced during validation): `stamps_needed` must be a positive integer on create, with a matching `CHECK` and the `DEFAULT 0` removed.
-- [ ] `fix/event-locking` (finding 1)
+- [x] `fix/event-locking` (finding 1)
   - New DAO methods `lockStampCardByID` and `lockGiftCardByID`: `SELECT id FROM <table> WHERE id = $1 FOR UPDATE` (no `GROUP BY`).
   - In each event service's `run(client)`: lock, then idempotency lookup, then derived getter, then validate, then insert.
   - Catch `23505` on the `request_id` unique index and re-fetch the winner's event.
@@ -125,10 +124,12 @@ From the code audit (findings 1, 2, 3, 6). Stamp and gift card event services re
 - [x] `fix/event-idempotency` (finding 2)
   - On an existing `request_id` (same user and card), compare type and quantity or amount. Return the original only if they match; otherwise 409.
   - Fold in true idempotency for `POST /gift-cards` if it falls out naturally; otherwise it stays in the Phase 2 backlog.
-- [ ] `chore/indexes` (finding 6): one migration, after inspecting existing indexes. Candidates: `stamp_card_events(stamp_card_id)`, `gift_card_events(gift_card_id)`, `stamp_cards(user_id)`, `gift_cards(user_id)`, `notifications(user_id, created_at DESC)`. Postgres does not index foreign keys automatically. Check with `EXPLAIN ANALYZE` on the derived-balance queries.
+- [x] `chore/indexes` (finding 6): one migration, after inspecting existing indexes. Candidates: `stamp_card_events(stamp_card_id)`, `gift_card_events(gift_card_id)`, `stamp_cards(user_id)`, `gift_cards(user_id)`, `notifications(user_id, created_at DESC)`. Postgres does not index foreign keys automatically. Check with `EXPLAIN ANALYZE` on the derived-balance queries.
 
 **Decisions to hold to**
 
+- Concurrency tests must open their connections first (`warmPool`), or the pool serializes the requests and the race never happens. Prove each test can fail by commenting out the lock before trusting it.
+- Replay comparison: same user and card but a different type, quantity/amount or location is a 409 (`ConflictError`); a different user or card is a 400. Gift amounts compare in cents. A `stamp_added` replay accepts a stored quantity at or below the requested one, because overflow clips the stored quantity.
 - Lock first, then check idempotency, so two simultaneous retries of one request serialize and the second sees the first's event. The unique index stays as the backstop.
 - `SELECT ... FOR UPDATE` cannot be combined with `GROUP BY`, so locking is a separate query run before the derived getter, inside the same transaction.
 - Every operation that modifies a card's event history takes the same lock.
@@ -220,6 +221,9 @@ Small and known, deliberately off the current branch.
 - Disable `ALLOW_USER_PASSWORD_AUTH` on the Cognito app client before launch
 - `validateEventType` for the event services: an unknown event type currently returns a 500 (DB `type` CHECK) or a misleading "quantity must be 0" 400. Same pattern as `validateNotificationStatus`.
 - Check whether `integration/gift-card-events-routes.test.ts` is a stale copy of the gift event unit test and can be deleted.
+- Store `requested_quantity` on stamp events so the stamp replay check can be exact instead of "stored <= requested" (a replay asking for a larger quantity is currently accepted).
+- Stamp overflow creates only one extra card, so a request larger than twice `stamps_needed` leaves the overflow card over-full. Chain more cards or reject the request.
+- Malformed `request_id` on the event routes still reaches Postgres as a 500 (only `POST /gift-cards` validates it now).
 - Franchise-specific cards: an optional restriction on a card (nullable `location_id`, or a join table for several stores), checked only when set. Not needed while cards belong to the business.
 
 ## Deferred (revisit only with a trigger)
