@@ -8,7 +8,7 @@ import {
   StampCardEvent,
 } from '../models/stamp-card-event.model';
 import { NotFoundError, validateUUID, ValidationError } from '../utils/validators';
-import { requireFields, validatePositiveInteger } from './helpers.service';
+import { requireFields, validatePositiveInteger, isUniqueViolation } from './helpers.service';
 import { Executor } from '../dao/types';
 
 export type StampCardEventService = {
@@ -45,26 +45,29 @@ export function createStampCardEventService(
         throw new ValidationError(`quantity must be 0 for ${fields.type} events`);
       }
 
-      const run = async (client: Executor): Promise<StampCardEvent> => {
-        // idempotency: a replay is only honoured for the same user and the same card
-        if (fields.request_id) {
-          const existing = await stampCardEventDAO.getStampCardEventByRequestID(
-            fields.request_id,
-            client,
-          );
-          if (existing) {
-            if (
-              existing.user_id !== fields.user_id ||
-              existing.stamp_card_id !== fields.stamp_card_id
-            ) {
-              throw new ValidationError('request_id has already been used');
-            }
-            return existing;
-          }
+      // a replay is only honoured for the same user and the same card
+      const resolveReplay = (existing: StampCardEvent): StampCardEvent => {
+        if (
+          existing.user_id !== fields.user_id ||
+          existing.stamp_card_id !== fields.stamp_card_id
+        ) {
+          throw new ValidationError('request_id has already been used');
         }
+        return existing;
+      };
+
+      const run = async (client: Executor): Promise<StampCardEvent> => {
+        // lock first, so every event on this card is serialized from here and the
+        // idempotency lookup and card read below see committed state
+        await stampCardDAO.lockStampCardByID(fields.stamp_card_id, fields.user_id, client);
+
+        const existing = await stampCardEventDAO.getStampCardEventByRequestID(
+          fields.request_id,
+          client,
+        );
+        if (existing) return resolveReplay(existing);
 
         const card = await stampCardDAO.getStampCardByID(fields.stamp_card_id, false, client);
-        // same error for "missing" and "not yours", so IDs can't be probed for existence
         if (!card || card.user_id !== fields.user_id)
           throw new NotFoundError('Could not find stamp card');
 
@@ -171,7 +174,20 @@ export function createStampCardEventService(
         return event;
       };
 
-      return executor ? run(executor) : withTransaction(pool, run);
+      // a caller-supplied executor is someone else's transaction: errors propagate as before
+      if (executor) return run(executor);
+
+      try {
+        return await withTransaction(pool, run);
+      } catch (err) {
+        // two requests sharing a request_id on different cards don't share a lock, so the
+        // unique index rejects the loser. The transaction is already rolled back here.
+        if (isUniqueViolation(err, 'stamp_card_events_request_id_idx')) {
+          const existing = await stampCardEventDAO.getStampCardEventByRequestID(fields.request_id);
+          if (existing) return resolveReplay(existing);
+        }
+        throw err;
+      }
     },
 
     async getStampCardEventByRequestID(request_id, stamp_card_id, user_id) {

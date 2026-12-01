@@ -8,7 +8,7 @@ import {
   GiftCardEventType,
 } from '../models/gift-card-event.model';
 import { NotFoundError, validateUUID, ValidationError } from '../utils/validators';
-import { requireFields, validatePositiveNumber } from './helpers.service';
+import { isUniqueViolation, requireFields, validatePositiveNumber } from './helpers.service';
 import { Executor } from '../dao/types';
 
 export type GiftCardEventService = {
@@ -44,27 +44,23 @@ export function createGiftCardEventService(
         throw new ValidationError(`amount must be 0 for ${fields.type} events`);
       }
 
-      const run = async (client: Executor): Promise<GiftCardEvent> => {
-        // idempotency: a replay is only honoured for the same user and the same card
-        if (fields.request_id) {
-          const existing = await giftCardEventDAO.getGiftCardEventByRequestID(
-            fields.request_id,
-            client,
-          );
-          if (existing) {
-            if (
-              existing.user_id !== fields.user_id ||
-              existing.gift_card_id !== fields.gift_card_id
-            ) {
-              throw new ValidationError('request_id has already been used');
-            }
-            return existing;
-          }
+      const resolveReplay = (existing: GiftCardEvent): GiftCardEvent => {
+        if (existing.user_id !== fields.user_id || existing.gift_card_id !== fields.gift_card_id) {
+          throw new ValidationError('request_id has already been used');
         }
+        return existing;
+      };
 
-        // check card
+      const run = async (client: Executor): Promise<GiftCardEvent> => {
+        await giftCardDAO.lockGiftCardByID(fields.gift_card_id, fields.user_id, client);
+
+        const existing = await giftCardEventDAO.getGiftCardEventByRequestID(
+          fields.request_id,
+          client,
+        );
+        if (existing) return resolveReplay(existing);
+
         const card = await giftCardDAO.getGiftCardByID(fields.gift_card_id, false, client);
-        // same error for "missing" and "not yours", so IDs can't be probed for existence
         if (!card || card.user_id !== fields.user_id) {
           throw new NotFoundError('Could not find gift card');
         }
@@ -87,7 +83,7 @@ export function createGiftCardEventService(
             if (NO_REDEEM_STATUSES.includes(card.status)) {
               throw new ValidationError(`Cannot redeem from a ${card.status} card`);
             }
-            if (card.current_balance - fields.amount < 0) {
+            if (Math.round(card.current_balance * 100) - Math.round(fields.amount * 100) < 0) {
               throw new ValidationError('Cannot redeem more than the card balance');
             }
             break;
@@ -110,7 +106,17 @@ export function createGiftCardEventService(
         return event;
       };
 
-      return executor ? run(executor) : withTransaction(pool, run);
+      if (executor) return run(executor);
+
+      try {
+        return await withTransaction(pool, run);
+      } catch (err) {
+        if (isUniqueViolation(err, 'gift_card_events_request_id_idx')) {
+          const existing = await giftCardEventDAO.getGiftCardEventByRequestID(fields.request_id);
+          if (existing) return resolveReplay(existing);
+        }
+        throw err;
+      }
     },
 
     async getGiftCardEventByRequestID(
