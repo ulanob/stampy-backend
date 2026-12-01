@@ -58,3 +58,7 @@ export function isUniqueViolation(err: unknown, constraint: string): boolean {
   const { code, constraint: name } = err as { code?: string; constraint?: string };
   return code === '23505' && name === constraint;
 }
+
+export function toCents(value: number): number {
+  return Math.round(value * 100);
+}

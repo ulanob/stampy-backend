@@ -7,7 +7,7 @@ import {
   STAMP_QUANTITY_EVENT_TYPES,
   StampCardEvent,
 } from '../models/stamp-card-event.model';
-import { NotFoundError, validateUUID, ValidationError } from '../utils/validators';
+import { ConflictError, NotFoundError, validateUUID, ValidationError } from '../utils/validators';
 import { requireFields, validatePositiveInteger, isUniqueViolation } from './helpers.service';
 import { Executor } from '../dao/types';
 
@@ -45,7 +45,7 @@ export function createStampCardEventService(
         throw new ValidationError(`quantity must be 0 for ${fields.type} events`);
       }
 
-      // a replay is only honoured for the same user and the same card
+      // a replay is only honoured for the same user and card, with the same payload
       const resolveReplay = (existing: StampCardEvent): StampCardEvent => {
         if (
           existing.user_id !== fields.user_id ||
@@ -53,9 +53,23 @@ export function createStampCardEventService(
         ) {
           throw new ValidationError('request_id has already been used');
         }
+
+        // a stamp_added event stores only the quantity that fit on the card (the rest
+        // overflows to a new card), so the stored quantity can be below the requested one
+        const quantityMatches =
+          fields.type === 'stamp_added'
+            ? existing.quantity <= fields.quantity
+            : existing.quantity === fields.quantity;
+
+        if (
+          existing.type !== fields.type ||
+          !quantityMatches ||
+          existing.location_id !== (fields.location_id ?? null)
+        ) {
+          throw new ConflictError('request_id has already been used with a different request');
+        }
         return existing;
       };
-
       const run = async (client: Executor): Promise<StampCardEvent> => {
         // lock first, so every event on this card is serialized from here and the
         // idempotency lookup and card read below see committed state
