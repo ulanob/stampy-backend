@@ -4,9 +4,15 @@ import {
   UpdateGiftCardInput,
   CreateGiftCardRequestBody,
 } from '../models/gift-card.model';
-import { NotFoundError, validateUUID, ValidationError } from '../utils/validators';
+import { ConflictError, NotFoundError, validateUUID, ValidationError } from '../utils/validators';
 import { Pool } from 'pg';
-import { assertExists, requireFields } from './helpers.service';
+import {
+  assertExists,
+  isUniqueViolation,
+  requireFields,
+  toCents,
+  validatePositiveNumber,
+} from './helpers.service';
 import { withTransaction } from '../lib/db';
 import { GiftCardEventService } from './giftCardEvent.service';
 
@@ -39,13 +45,12 @@ export function createGiftCardService(
   }
   return {
     async createGiftCard(fields: CreateGiftCardRequestBody): Promise<GiftCard> {
-      // check required card create fields
-      // location_id optional: card create can happen away from a location (ie at home instead of a business)
       requireFields(fields, ['user_id', 'business_id', 'currency', 'amount', 'request_id']);
 
-      // validate user_id, business_id
       validateUUID(fields.user_id);
       validateUUID(fields.business_id);
+      // validated up front because the replay comparison below needs a real number
+      validatePositiveNumber(fields.amount, 'amount');
 
       const { amount, location_id, request_id, ...cardFields } = fields;
 
@@ -55,27 +60,62 @@ export function createGiftCardService(
         'Business not found',
       );
 
-      return withTransaction(pool, async (client) => {
-        const newCard = await giftCardDAO.createGiftCard(
-          { ...cardFields, status: 'active' },
-          client,
+      // a retried request_id returns the original card instead of creating a second one
+      const replayExisting = async (): Promise<GiftCard | null> => {
+        const existing = await giftCardEventService.getOwnedGiftCardEventByRequestID(
+          request_id,
+          fields.user_id,
         );
+        if (!existing) return null;
 
-        await giftCardEventService.createGiftCardEvent(
-          {
-            gift_card_id: newCard.id,
-            user_id: fields.user_id,
-            location_id: location_id ?? null,
-            request_id,
-            type: 'balance_added',
-            amount,
-          },
-          client,
-        );
+        const card = await giftCardDAO.getGiftCardByID(existing.gift_card_id, true);
+        if (!card) throw new NotFoundError('Could not find gift card');
 
-        // current_balance set to amount as card creation only has one event: balance_added. Does not need to be derived from another request.
-        return { ...newCard, current_balance: amount };
-      });
+        if (
+          existing.type !== 'balance_added' ||
+          toCents(existing.amount) !== toCents(amount) ||
+          existing.location_id !== (location_id ?? null) ||
+          card.business_id !== fields.business_id
+        ) {
+          throw new ConflictError('request_id has already been used with a different request');
+        }
+        return card;
+      };
+
+      const replayed = await replayExisting();
+      if (replayed) return replayed;
+
+      try {
+        return await withTransaction(pool, async (client) => {
+          const newCard = await giftCardDAO.createGiftCard(
+            { ...cardFields, status: 'active' },
+            client,
+          );
+
+          await giftCardEventService.createGiftCardEvent(
+            {
+              gift_card_id: newCard.id,
+              user_id: fields.user_id,
+              location_id: location_id ?? null,
+              request_id,
+              type: 'balance_added',
+              amount,
+            },
+            client,
+          );
+
+          // current_balance set to amount as card creation only has one event: balance_added.
+          return { ...newCard, current_balance: amount };
+        });
+      } catch (err) {
+        // two simultaneous creates with one request_id both pass the check above; the unique
+        // index rejects the loser, and its transaction (including its new card) is rolled back
+        if (isUniqueViolation(err, 'gift_card_events_request_id_idx')) {
+          const replayed = await replayExisting();
+          if (replayed) return replayed;
+        }
+        throw err;
+      }
     },
 
     async getAllGiftCardsByUserId(user_id: string, includeDeleted = false): Promise<GiftCard[]> {

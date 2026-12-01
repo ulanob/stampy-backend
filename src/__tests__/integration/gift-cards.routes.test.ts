@@ -109,34 +109,32 @@ describe('gift-cards routes', () => {
     }).expect(404);
   });
 
-  test('POST is idempotent for a repeated request_id', async () => {
-    const request_id = crypto.randomUUID();
-
-    const first = await createGiftCard({
-      user_id: TEST_IDS.user1,
+  test('POST is idempotent: a repeated request_id returns the original card', async () => {
+    const body = {
       business_id: TEST_IDS.business1,
       amount: 20.0,
       currency: 'CAD',
-      request_id,
-    }).expect(201);
+      request_id: crypto.randomUUID(),
+    };
 
-    // A genuine retry would target the same gift_card_id; since gift_card_id
-    // is only known after the first insert, this test only confirms the
-    // event layer's own idempotency guard fires on a repeated request_id
-    // for an event on the same card, not a full duplicate card creation.
-    const response = await request(BASE_URL)
-      .post(`/api/v1/gift-cards/${first.body.id}/gift-card-events`)
-      .set(auth)
-      .send({
-        user_id: TEST_IDS.user1,
-        location_id: null,
-        request_id,
-        type: 'balance_added',
-        amount: 20.0,
-      });
+    const first = await createGiftCard(body).expect(201);
+    const second = await createGiftCard(body).expect(201);
 
-    // Same request_id should return the original event, not create a second one.
-    expect(response.status).toBeLessThan(300);
+    expect(second.body.id).toBe(first.body.id);
+    expect(second.body.current_balance).toBe(20.0); // not doubled
+  });
+
+  test('POST returns 409 when a request_id is reused with a different amount', async () => {
+    const body = {
+      business_id: TEST_IDS.business1,
+      amount: 20.0,
+      currency: 'CAD',
+      request_id: crypto.randomUUID(),
+    };
+
+    await createGiftCard(body).expect(201);
+    const response = await createGiftCard({ ...body, amount: 25.0 }).expect(409);
+    expect(response.body.error).toBeDefined();
   });
 
   test('GET /:id returns a gift card', async () => {

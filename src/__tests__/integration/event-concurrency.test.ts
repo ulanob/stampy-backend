@@ -1,14 +1,17 @@
 import { seed, clearAll, TEST_IDS } from '../../scripts/testSeed';
 import pool from '../../lib/db';
 import {
+  createBusinessDAO,
   createGiftCardDAO,
   createGiftCardEventDAO,
   createStampCardDAO,
   createStampCardEventDAO,
+  createUserDAO,
 } from '../../dao';
 import { createGiftCardEventService } from '../../services/giftCardEvent.service';
 import { createStampCardEventService } from '../../services/stampCardEvent.service';
 import { ValidationError } from '../../utils/validators';
+import { createGiftCardService } from '../../../src/services/giftCard.service';
 
 beforeAll(async () => {
   await clearAll();
@@ -157,5 +160,41 @@ describe('stamp card events under concurrency', () => {
     const overflow = all.filter((c) => c.nickname === 'concurrency-test' && c.id !== card.id);
     expect(overflow).toHaveLength(1);
     expect(overflow[0].stamps_acquired).toBe(4);
+  });
+});
+
+describe('gift card creation under concurrency', () => {
+  test('simultaneous creates with one request_id produce one card and one event', async () => {
+    const giftCardService = createGiftCardService(
+      giftCardDAO,
+      createUserDAO(pool),
+      createBusinessDAO(pool),
+      giftCardEventService,
+      pool,
+    );
+    await warmPool(5);
+
+    const request_id = crypto.randomUUID();
+    const body = {
+      user_id: TEST_IDS.user1,
+      business_id: TEST_IDS.business1,
+      currency: 'CAD',
+      nickname: null,
+      notes: null,
+      amount: 25,
+      request_id,
+    } as any;
+
+    const [a, b] = await Promise.all([
+      giftCardService.createGiftCard(body),
+      giftCardService.createGiftCard(body),
+    ]);
+
+    expect(a.id).toBe(b.id);
+
+    const events = await pool.query('SELECT COUNT(*) FROM gift_card_events WHERE request_id = $1', [
+      request_id,
+    ]);
+    expect(Number(events.rows[0].count)).toBe(1);
   });
 });

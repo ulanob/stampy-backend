@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createGiftCardService } from '../../services/giftCard.service';
 import type { GiftCardDAO, UserDAO, BusinessDAO } from '../../dao';
 import type { GiftCardEventService } from '../../services/giftCardEvent.service';
-import { NotFoundError, ValidationError } from '../../utils/validators';
+import { ConflictError, NotFoundError, ValidationError } from '../../utils/validators';
 import type { Pool, PoolClient } from 'pg';
 
 describe('giftCardService', () => {
@@ -61,6 +61,7 @@ describe('giftCardService', () => {
       getGiftCardEventByRequestID: vi.fn(),
       getGiftCardEventsByGiftCardID: vi.fn(),
       getAllGiftCardEventsByUserID: vi.fn(),
+      getOwnedGiftCardEventByRequestID: vi.fn().mockResolvedValue(null),
     } as unknown as GiftCardEventService;
   });
 
@@ -114,6 +115,53 @@ describe('giftCardService', () => {
         mockClient,
       );
     });
+
+    describe('idempotent replay', () => {
+      const originalEvent = {
+        id: 'event-1',
+        gift_card_id: validGiftCardId,
+        user_id: validUserId,
+        location_id: null,
+        type: 'balance_added',
+        amount: 5000,
+      };
+
+      beforeEach(() => {
+        (giftCardEventService.getOwnedGiftCardEventByRequestID as any).mockResolvedValue(
+          originalEvent,
+        );
+      });
+
+      it('returns the original card without creating another', async () => {
+        const result = await service().createGiftCard(validPayload as any);
+
+        expect(result).toEqual(baseGiftCard);
+        expect(giftCardDAO.getGiftCardByID).toHaveBeenCalledWith(validGiftCardId, true);
+        expect(giftCardDAO.createGiftCard).not.toHaveBeenCalled();
+        expect(giftCardEventService.createGiftCardEvent).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['a different amount', { amount: 6000 }],
+        ['a different location', { location_id: 'a1b2c3d4-0000-0000-0000-000000000099' }],
+        ['a different business', { business_id: 'a1b2c3d4-0000-0000-0000-000000000077' }],
+      ])('throws ConflictError for %s', async (_label, change) => {
+        await expect(
+          service().createGiftCard({ ...validPayload, ...change } as any),
+        ).rejects.toThrow(ConflictError);
+        expect(giftCardDAO.createGiftCard).not.toHaveBeenCalled();
+      });
+    });
+
+    it.each([0, -5, NaN, '10'])(
+      'throws ValidationError for amount %s before touching the DB',
+      async (amount) => {
+        await expect(service().createGiftCard({ ...validPayload, amount } as any)).rejects.toThrow(
+          ValidationError,
+        );
+        expect(userDAO.getUserByID).not.toHaveBeenCalled();
+      },
+    );
 
     it('normalizes a missing location_id to null on the seed event', async () => {
       const { location_id, ...withoutLocation } = validPayload as any;
