@@ -161,3 +161,15 @@ CREATE TABLE notifications (
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
 );
+
+-- INDEXES
+-- composite (filter column, created_at DESC): serves the derived-balance joins,
+-- "by user" lists and newest-first sorts
+CREATE INDEX stamp_card_events_card_created_idx ON stamp_card_events (stamp_card_id, created_at DESC);
+CREATE INDEX stamp_card_events_user_created_idx ON stamp_card_events (user_id, created_at DESC);
+CREATE INDEX gift_card_events_card_created_idx ON gift_card_events (gift_card_id, created_at DESC);
+CREATE INDEX gift_card_events_user_created_idx ON gift_card_events (user_id, created_at DESC);
+CREATE INDEX stamp_cards_user_created_idx ON stamp_cards (user_id, created_at DESC);
+CREATE INDEX gift_cards_user_created_idx ON gift_cards (user_id, created_at DESC);
+CREATE INDEX notifications_user_created_idx ON notifications (user_id, created_at DESC);
+CREATE INDEX locations_business_created_idx ON locations (business_id, created_at DESC);
