@@ -122,7 +122,7 @@ From the code audit (findings 1, 2, 3, 6). Stamp and gift card event services re
   - Catch `23505` on the `request_id` unique index and re-fetch the winner's event.
   - Compare balances in cents inside the locked path (`Math.round(x * 100)`), as the cheap fix for float error.
   - Tests: `Promise.all` of two $15 redemptions on a $20 card with distinct `request_id`s (exactly one succeeds); the same for stamps overflowing a card; two concurrent retries of the same `request_id` return one event.
-- [ ] `fix/event-idempotency` (finding 2)
+- [x] `fix/event-idempotency` (finding 2)
   - On an existing `request_id` (same user and card), compare type and quantity or amount. Return the original only if they match; otherwise 409.
   - Fold in true idempotency for `POST /gift-cards` if it falls out naturally; otherwise it stays in the Phase 2 backlog.
 - [ ] `chore/indexes` (finding 6): one migration, after inspecting existing indexes. Candidates: `stamp_card_events(stamp_card_id)`, `gift_card_events(gift_card_id)`, `stamp_cards(user_id)`, `gift_cards(user_id)`, `notifications(user_id, created_at DESC)`. Postgres does not index foreign keys automatically. Check with `EXPLAIN ANALYZE` on the derived-balance queries.
