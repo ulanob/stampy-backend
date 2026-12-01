@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createGiftCardEventService } from '../../services/giftCardEvent.service';
 import type { GiftCardDAO, GiftCardEventDAO } from '../../dao';
 import type { Pool, PoolClient } from 'pg';
-import { ValidationError, NotFoundError } from '../../utils/validators';
+import { ValidationError, NotFoundError, ConflictError } from '../../utils/validators';
 
 describe('giftCardEventService.createGiftCardEvent', () => {
   let mockClient: Partial<PoolClient>;
@@ -57,7 +57,14 @@ describe('giftCardEventService.createGiftCardEvent', () => {
   }
 
   it('returns the existing event when request_id was already processed', async () => {
-    const existing = { id: 'existing-event', user_id: baseCard.user_id, gift_card_id: baseCard.id };
+    const existing = {
+      id: 'existing-event',
+      user_id: baseCard.user_id,
+      gift_card_id: baseCard.id,
+      location_id: null,
+      type: 'balance_added',
+      amount: 10.0,
+    };
     (giftCardEventDAO.getGiftCardEventByRequestID as any).mockResolvedValue(existing);
 
     const result = await service().createGiftCardEvent({
@@ -426,6 +433,46 @@ describe('giftCardEventService.createGiftCardEvent', () => {
           amount: 12.0,
         }),
       ).rejects.toThrow('boom');
+    });
+  });
+
+  describe('idempotency payload', () => {
+    const original = {
+      id: 'existing-event',
+      user_id: baseCard.user_id,
+      gift_card_id: baseCard.id,
+      location_id: null,
+      type: 'balance_added',
+      amount: 0.3,
+    };
+
+    beforeEach(() => {
+      (giftCardEventDAO.getGiftCardEventByRequestID as any).mockResolvedValue(original);
+    });
+
+    it('returns the original for a matching replay, comparing in cents', async () => {
+      const result = await service().createGiftCardEvent({
+        ...baseFields,
+        request_id: 'req-p1',
+        type: 'balance_added',
+        amount: 0.1 + 0.2, // 0.30000000000000004
+      });
+      expect(result).toBe(original);
+    });
+
+    it.each([
+      ['a different amount', { type: 'balance_added', amount: 0.31 }],
+      ['a different type', { type: 'balance_redeemed', amount: 0.3 }],
+      ['a different location', { type: 'balance_added', amount: 0.3, location_id: 'loc-2' }],
+    ])('throws ConflictError for %s', async (_label, change) => {
+      await expect(
+        service().createGiftCardEvent({
+          ...baseFields,
+          request_id: 'req-p2',
+          ...change,
+        } as any),
+      ).rejects.toThrow(ConflictError);
+      expect(giftCardEventDAO.createGiftCardEvent).not.toHaveBeenCalled();
     });
   });
 });

@@ -7,8 +7,13 @@ import {
   GiftCardEvent,
   GiftCardEventType,
 } from '../models/gift-card-event.model';
-import { NotFoundError, validateUUID, ValidationError } from '../utils/validators';
-import { isUniqueViolation, requireFields, validatePositiveNumber } from './helpers.service';
+import { ConflictError, NotFoundError, validateUUID, ValidationError } from '../utils/validators';
+import {
+  isUniqueViolation,
+  requireFields,
+  toCents,
+  validatePositiveNumber,
+} from './helpers.service';
 import { Executor } from '../dao/types';
 
 export type GiftCardEventService = {
@@ -23,6 +28,10 @@ export type GiftCardEventService = {
     user_id: string,
   ): Promise<GiftCardEvent | null>;
   getAllGiftCardEventsByUserID(user_id: string): Promise<GiftCardEvent[]>;
+  getOwnedGiftCardEventByRequestID(
+    request_id: string,
+    user_id: string,
+  ): Promise<GiftCardEvent | null>;
 };
 
 export function createGiftCardEventService(
@@ -47,6 +56,14 @@ export function createGiftCardEventService(
       const resolveReplay = (existing: GiftCardEvent): GiftCardEvent => {
         if (existing.user_id !== fields.user_id || existing.gift_card_id !== fields.gift_card_id) {
           throw new ValidationError('request_id has already been used');
+        }
+
+        if (
+          existing.type !== fields.type ||
+          toCents(existing.amount) !== toCents(fields.amount) ||
+          existing.location_id !== (fields.location_id ?? null)
+        ) {
+          throw new ConflictError('request_id has already been used with a different request');
         }
         return existing;
       };
@@ -151,6 +168,17 @@ export function createGiftCardEventService(
       validateUUID(user_id);
 
       return giftCardEventDAO.getAllGiftCardEventsByUserID(user_id);
+    },
+
+    async getOwnedGiftCardEventByRequestID(
+      request_id: string,
+      user_id: string,
+    ): Promise<GiftCardEvent | null> {
+      validateUUID(request_id);
+      validateUUID(user_id);
+
+      const event = await giftCardEventDAO.getGiftCardEventByRequestID(request_id);
+      return event && event.user_id === user_id ? event : null;
     },
   };
 }

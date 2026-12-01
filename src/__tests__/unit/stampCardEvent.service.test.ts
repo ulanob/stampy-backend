@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createStampCardEventService } from '../../services/stampCardEvent.service';
 import type { StampCardDAO, StampCardEventDAO } from '../../dao';
 import type { Pool, PoolClient } from 'pg';
-import { ValidationError, NotFoundError } from '../../utils/validators';
+import { ValidationError, NotFoundError, ConflictError } from '../../utils/validators';
 
 describe('stampCardEventService.createStampCardEvent', () => {
   let mockClient: Partial<PoolClient>;
@@ -61,6 +61,9 @@ describe('stampCardEventService.createStampCardEvent', () => {
       id: 'existing-event',
       user_id: baseCard.user_id,
       stamp_card_id: baseCard.id,
+      location_id: null,
+      type: 'stamp_added',
+      quantity: 1,
     };
     (stampCardEventDAO.getStampCardEventByRequestID as any).mockResolvedValue(existing);
 
@@ -480,6 +483,73 @@ describe('stampCardEventService.createStampCardEvent', () => {
           quantity: 1,
         }),
       ).rejects.toThrow('boom');
+    });
+  });
+
+  describe('idempotency payload', () => {
+    const original = {
+      id: 'existing-event',
+      user_id: baseCard.user_id,
+      stamp_card_id: baseCard.id,
+      location_id: null,
+      type: 'stamp_added',
+      quantity: 3,
+    };
+
+    beforeEach(() => {
+      (stampCardEventDAO.getStampCardEventByRequestID as any).mockResolvedValue(original);
+    });
+
+    it('returns the original for a matching replay', async () => {
+      const result = await service().createStampCardEvent({
+        ...baseFields,
+        request_id: 'req-p1',
+        type: 'stamp_added',
+        quantity: 3,
+      });
+      expect(result).toBe(original);
+      expect(stampCardEventDAO.createStampCardEvent).not.toHaveBeenCalled();
+    });
+
+    it('accepts a stamp_added replay whose stored quantity was clipped by the fill amount', async () => {
+      const result = await service().createStampCardEvent({
+        ...baseFields,
+        request_id: 'req-p2',
+        type: 'stamp_added',
+        quantity: 7,
+      });
+      expect(result).toBe(original);
+    });
+
+    it.each([
+      ['a different type', { type: 'stamp_removed', quantity: 3 }],
+      ['a smaller quantity than was stored', { type: 'stamp_added', quantity: 2 }],
+      ['a different location', { type: 'stamp_added', quantity: 3, location_id: 'loc-2' }],
+    ])('throws ConflictError for %s', async (_label, change) => {
+      await expect(
+        service().createStampCardEvent({
+          ...baseFields,
+          request_id: 'req-p3',
+          ...change,
+        } as any),
+      ).rejects.toThrow(ConflictError);
+      expect(stampCardEventDAO.createStampCardEvent).not.toHaveBeenCalled();
+    });
+
+    it('requires an exact quantity match for stamp_removed', async () => {
+      (stampCardEventDAO.getStampCardEventByRequestID as any).mockResolvedValue({
+        ...original,
+        type: 'stamp_removed',
+        quantity: 3,
+      });
+      await expect(
+        service().createStampCardEvent({
+          ...baseFields,
+          request_id: 'req-p4',
+          type: 'stamp_removed',
+          quantity: 4,
+        }),
+      ).rejects.toThrow(ConflictError);
     });
   });
 });
