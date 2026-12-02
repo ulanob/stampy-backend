@@ -31,6 +31,8 @@ const eslintConfig = defineConfig([
     'out/**',
     'build/**',
     'next-env.d.ts',
+    // build output (e.g. the bundled pre-sign-up Lambda)
+    'dist/**',
   ]),
 ]);
 
