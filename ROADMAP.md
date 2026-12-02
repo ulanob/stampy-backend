@@ -2,11 +2,11 @@
 
 The full picture, from the current branch through to a deployed v1. Phases are sequential; items inside a phase are roughly ordered. Anything not in the current phase goes to the Backlog, not into the branch.
 
-_Last updated: 2026-12-01_
+_Last updated: 2026-12-02_
 
 **v1 goal:** walk near a saved vendor on an Android phone and receive a push notification about the cards you have there, backed by a deployed AWS stack.
 
-**Sequence:** finish check-in, then auth, then event integrity hardening, then Google login, then the locations design spike, then push delivery (backend), then the mobile app, then AWS deployment.
+**Sequence:** finish check-in, then auth, then event integrity hardening, then Google login, then locations (design, then build), then push delivery (backend), then the mobile app, then AWS deployment.
 
 ---
 
@@ -110,7 +110,7 @@ Branches: `feat/auth-jwt` first, then one branch per remaining step.
 
 ## Phase 2.5: Event integrity hardening (done)
 
-Stamp and gift card event services read state, validate, then insert without locking, so concurrent requests can both pass validation. One branch per step, in this order:
+From the code audit (findings 1, 2, 3, 6). Stamp and gift card event services read state, validate, then insert without locking, so concurrent requests can both pass validation. One branch per step, in this order:
 
 - [x] `fix/event-validation` (finding 3)
   - Stamp `quantity` must be a positive integer for `stamp_added` and `stamp_removed`, and exactly 0 for `reward_redeemed`, `card_expired`, `card_deleted` (the rule depends on event type).
@@ -139,33 +139,44 @@ Stamp and gift card event services read state, validate, then insert without loc
 
 ---
 
-## Phase 2.6: Locations design spike
+## Phase 2.6: Locations design spike (done)
 
-Write the design up (a short doc, no code) before building anything. **Next.**
+Design doc: `docs/locations-design.md`. Summary of what it settles:
 
-**Settled**
-
-- Cards (stamp and gift) belong to a **business**. A location is only the trigger, and `location_id` on events records where something happened.
-- A business with zero locations is valid; it just never triggers a notification. Revisit the 404 in `getLocationsByBusinessID`.
-- The client registers the geofences (OS cap: about 20 on iOS, about 100 on Android); the server finds them.
-- `GET /api/v1/locations/nearby?lat=&lng=&limit=`: scoped to the token user's active cards, sorted by distance, `limit` clamped server-side (about 20). Bounding box plus haversine first; PostGIS only if needed. The client decides when to re-fetch. Eligibility is still checked server-side at check-in.
-- Storage cost is negligible. Import a chain's locations only when the first user adds a card for it.
-
-**Leaning toward**
-
-- OpenStreetMap as the data source for chains (free, ODbL, storable, brand-tagged). Attribution: "© OpenStreetMap contributors" in the app, linking to openstreetmap.org/copyright. Use the public Nominatim and Overpass servers for one-off imports only, never per-request.
-- Google Places is tidy for search, but its terms limit storing coordinates (only `place_id` can be stored indefinitely), which fights a geofence table. Check current terms and pricing before ruling it out.
-- Add `source` (`osm` or `user`) and `external_id` columns with a unique constraint on the pair, so imports are idempotent.
-- User-created businesses and locations as the fallback for places that exist nowhere: created from the phone's GPS position, private to their creator (no moderation or admin role needed yet), with a nearby same-name duplicate check (about 100 m) before creating.
-- One "add a card" endpoint that creates the business, location and card together, so the client doesn't chain calls.
-
-**Open questions**
-
-- Do user-created locations ever get promoted to shared?
-- How are OSM imports triggered and refreshed?
-- Map UI: only needed for a "pick a place" screen, which can be skipped in v1 in favour of GPS plus search.
+- Cards belong to a **business**; a location is only the trigger. A business with zero locations is valid.
+- The phone registers the geofences (iOS about 20, Android about 100); the server finds the candidates.
+- Two kinds of rows: shared `osm` rows (no owner) and private `user` rows (owner = creator). Every read of businesses and locations filters on `owner_user_id IS NULL OR owner_user_id = <token user>`.
+- Chain data comes from on-demand OpenStreetMap search (preferred even though it is the most work), behind a `LocationSource` interface with **one** production implementation. User-created businesses are the fallback; seeded popular chains come last, built on the same import.
+- Google Places is out (its terms limit storing coordinates), unless its terms change.
+- Sharing private businesses, promoting them to shared, a map UI, scheduled OSM refresh and PostGIS are out of scope for v1.
 
 **Scope-creep flag:** a public, user-editable location database is a product in itself. Keep the first version private-per-user.
+
+---
+
+## Phase 2.7: Locations build (next)
+
+One branch per step; each is useful if the next one slips. Estimates are guesses.
+
+- [ ] `feat/location-visibility` (about 1 day)
+  - Add `source`, `external_id`, `owner_user_id`, `imported_at` to `businesses` and `locations`, with `CHECK ((source = 'user') = (owner_user_id IS NOT NULL))` and a unique `(source, external_id)` where `external_id` is not null.
+  - Visibility filter on every business and location read.
+  - `getLocationsByBusinessID` returns `[]` instead of a 404 for a business with no locations (update the tests that assert the 404).
+  - Fix both seeds: they break on the `NOT NULL` `source` column, and `seed.ts` swallows errors and exits 0, so fix that in the same branch.
+  - Extend `testSeed.ts` with the isolated cases from the design doc (uncovered business, someone else's private business, far-away location, unusable card statuses, known distances).
+- [ ] `feat/nearby-locations` (1-1.5 days): `GET /api/v1/locations/nearby?lat=&lng=&limit=`, default 20 and clamped to 100, scoped to the user's usable cards (stamp `active`/`completed`, gift `active`, not deleted). Bounding box plus haversine; check with `EXPLAIN` on load data. Add an `(lat, lng)` index.
+- [ ] `feat/add-card-with-business` (1-2 days): `new_business` on `POST /stamp-cards` and `/gift-cards`, creating a private business, its location and the card in one transaction, with a duplicate guard (same name within about 100 m returns a 409 with the existing business).
+- [ ] **OSM spike** (0.5-1 day): a throwaway `tsx` script that queries Nominatim and Overpass for a few brands near you and prints a comparison (result counts, name and tag quality, timings). Read each service's current usage policy. Pick one, then update the design doc.
+- [ ] `feat/osm-location-source` (3-4 days): the `LocationSource` interface and the chosen implementation, idempotent upsert on `(source, external_id)`, `GET /api/v1/businesses/search`, tests on recorded fixtures (never the live API).
+- [ ] Seed script for popular chains, built on the same import (about 0.5 day).
+
+**Decisions to hold to**
+
+- One production `LocationSource` implementation; a second only if the first becomes a problem (Rule of Three).
+- OSM calls are server-side only, within the public usage policy (about one request per second for the whole app, descriptive `User-Agent`, no autocomplete, no bulk harvesting, results cached in our own database, base URL configurable). Show "© OpenStreetMap contributors" in the app.
+- Eligibility (cooldowns, quiet hours, caps) is still decided server-side at check-in, so the client's geofence list doesn't need to be perfect.
+
+**Open questions** (also in the design doc): Overpass or Nominatim; business identity for chains (`brand:wikidata` versus a normalised name); import radius (about 25 km to start); default `nearby` search radius.
 
 ---
 
@@ -187,9 +198,8 @@ Write the design up (a short doc, no code) before building anything. **Next.**
 - Estimate: about a month, planned as six weeks.
 
 - [ ] **Geofence spike on the real phone before any screens**
-- [ ] Geofence backend support: build on the Phase 2.6 `nearby` endpoint. `geofenceService` (separate from the plain-CRUD `locationService`) filters to valid geofences for the user and diffs/syncs OS geofences
+- [ ] Geofence backend support: builds on the Phase 2.7 `nearby` endpoint (already built by then). `geofenceService` (separate from the plain-CRUD `locationService`) diffs/syncs the phone's OS geofences against it
 - [ ] User-owned geofence radius; `user_location_preferences` (sparse: per-location opt-out and radius override only; opt-out affects geofencing and notifications, not stamp collection)
-- [ ] Location data source per the Phase 2.6 outcome (OSM import and user-created locations; Google Places only if the spike keeps it)
 - [ ] Core screens: cards, events, notifications, preferences
 - [ ] Timezone capture at signup (`Intl.DateTimeFormat().resolvedOptions().timeZone`)
 - [ ] Expo OAuth redirect: register the app's custom scheme as a callback and sign-out URL on the Cognito app client
