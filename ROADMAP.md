@@ -49,7 +49,7 @@ Branch: `feat/check-in`
 
 ---
 
-## Phase 2: Authentication (done except Google login, which is next)
+## Phase 2: Authentication (done)
 
 Branches: `feat/auth-jwt` first, then one branch per remaining step.
 
@@ -72,7 +72,7 @@ Branches: `feat/auth-jwt` first, then one branch per remaining step.
     - [x] Card events routes (`user_id` from the token, card ownership check)
   - [x] Businesses and locations: reads require a token; writes are not exposed over HTTP until there's an admin role
 - [x] Push `feat/auth-jwt` and open the PR (merged)
-- [ ] **Google federated login:** Google identity provider on the pool, plus a pre-sign-up Lambda that links a federated identity to an existing email/password user. **Next, now that Phase 2.5 is done**; nothing depends on it until there is a client.
+- [x] **Google federated login:** Google identity provider on the pool and app client, plus the `stampy-pre-sign-up` Lambda (`src/lambdas/pre-sign-up/handler.ts`) that links a Google identity to an existing email/password profile. Verified by hand: the Google token's `sub` matches the Cognito profile's `sub` and `users.auth_provider_id`, linked on the first attempt.
 
 **Decisions to hold to**
 
@@ -83,6 +83,8 @@ Branches: `feat/auth-jwt` first, then one branch per remaining step.
 - 401 means a bad token; anything else the verifier hits (e.g. JWKS outage) is a 500, so clients don't log users out during an AWS incident.
 - A soft-deleted user is rejected on login (403). Reactivation is a documented future option.
 - API responses about a user go through `toUserResponse` (allowlist), so internal fields don't leak by default.
+- Account linking only happens for an allowlisted provider (Google) whose email is verified, and only to a confirmed local profile whose own email is verified, and only if exactly one profile matches. Otherwise the Lambda does nothing and Cognito creates a separate federated profile. Linking lets a federated login sign in as an existing user, so this list stays short and deliberate.
+- The Lambda is deployed by hand for now (zip upload, inline IAM policy for `ListUsers` and `AdminLinkProviderForUser` scoped to the pool). Infrastructure as code comes with Phase 5.
 - Apple login is not in this phase. It waits for the Apple Developer account in Phase 4.
 - Integration tests use a real Cognito token, not a fake verifier, so the real verification path (JWKS, client ID, token use) is exercised. The `TEST_COGNITO_*` values live only in `.env.test`.
 - Scoping rules: `/users/:userId/...` returns 401 without a token and 403 for a different user (the compare happens before any lookup, so a real user and a made-up UUID look the same). Routes addressed by resource ID return 404 for "not yours", checked in the service, so IDs can't be probed. Create routes take `user_id` from the token.
@@ -139,7 +141,7 @@ Stamp and gift card event services read state, validate, then insert without loc
 
 ## Phase 2.6: Locations design spike
 
-Write the design up (a short doc, no code) before building anything. Next after Google login.
+Write the design up (a short doc, no code) before building anything. **Next.**
 
 **Settled**
 
@@ -200,6 +202,7 @@ Write the design up (a short doc, no code) before building anything. Next after 
 - [ ] RDS PostgreSQL
 - [ ] EventBridge, Lambda, SNS for async push
 - [ ] Containerize the app (Docker) and set up a deployment pipeline
+- [ ] Manage Cognito config (Google IdP, triggers) and the pre-sign-up Lambda as infrastructure as code
 - [ ] Move check-in from synchronous to async if needed
 
 ---
@@ -224,6 +227,9 @@ Small and known, deliberately off the current branch.
 - Store `requested_quantity` on stamp events so the stamp replay check can be exact instead of "stored <= requested" (a replay asking for a larger quantity is currently accepted).
 - Stamp overflow creates only one extra card, so a request larger than twice `stamps_needed` leaves the overflow card over-full. Chain more cards or reject the request.
 - Malformed `request_id` on the event routes still reaches Postgres as a 500 (only `POST /gift-cards` validates it now).
+- Duplicate accounts when someone signs up with Google first and later registers a password with the same email (a second `sub`, so a second Stampy user). Needs the `PreSignUp_SignUp` trigger source to block or link.
+- Publish the Google OAuth consent screen out of Testing mode before launch (until then only listed test users can sign in).
+- Re-run the first-sign-in check on a fresh Google account in case the link-on-first-attempt behaviour changes; community reports say the first attempt after linking in a Pre sign-up trigger can fail.
 - Franchise-specific cards: an optional restriction on a card (nullable `location_id`, or a join table for several stores), checked only when set. Not needed while cards belong to the business.
 
 ## Deferred (revisit only with a trigger)
