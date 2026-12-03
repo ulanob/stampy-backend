@@ -70,7 +70,7 @@ describe('locations', () => {
     expect(response.body.error).toBeDefined();
   });
 
-  test('GET /api/v1/locations?business_id= returns 404 when the business has no locations', async () => {
+  test('GET /api/v1/locations?business_id= returns [] when the business has no locations', async () => {
     const { rows } = await pool.query(
       `INSERT INTO businesses (name, type, source) VALUES ('No Locations Yet', 'retail', 'osm') RETURNING id`,
     );
@@ -78,9 +78,9 @@ describe('locations', () => {
     const response = await request(BASE_URL)
       .get(`/api/v1/locations?business_id=${rows[0].id}`)
       .set(auth)
-      .expect(404);
+      .expect(200);
 
-    expect(response.body.error).toBeDefined();
+    expect(response.body).toEqual([]);
   });
 
   test('GET /api/v1/locations/:id returns a location', async () => {

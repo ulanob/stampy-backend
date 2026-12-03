@@ -81,10 +81,6 @@ export function createLocationService(
         includeDeleted,
       );
 
-      if (fetchedLocations.length <= 0) {
-        throw new NotFoundError('Could not find locations');
-      }
-
       return fetchedLocations;
     },
 

@@ -228,10 +228,10 @@ describe('locationService', () => {
       expect(locationDAO.getLocationsByBusinessID).not.toHaveBeenCalled();
     });
 
-    it('throws NotFoundError when the business has no locations', async () => {
+    it('returns [] when the business has no locations', async () => {
       (locationDAO.getLocationsByBusinessID as any).mockResolvedValue([]);
-      await expect(service().getLocationsByBusinessID(validBusinessId, viewerId)).rejects.toThrow(
-        NotFoundError,
+      await expect(service().getLocationsByBusinessID(validBusinessId, viewerId)).resolves.toEqual(
+        [],
       );
     });
 
