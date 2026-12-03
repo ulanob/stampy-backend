@@ -29,9 +29,18 @@ describe('businessService', () => {
     return createBusinessService(businessDAO);
   }
 
+  const validCreate = {
+    name: 'Test Business 1',
+    type: 'cafe' as const,
+    source: 'osm' as const,
+    external_id: null,
+    owner_user_id: null,
+    imported_at: null,
+  };
+
   describe('createBusiness', () => {
     it('creates a business with valid fields', async () => {
-      const result = await service().createBusiness({ name: 'Test Business 1', type: 'cafe' });
+      const result = await service().createBusiness(validCreate);
       expect(result).toEqual(baseBusiness);
       expect(businessDAO.createBusiness).toHaveBeenCalled();
     });
@@ -52,8 +61,25 @@ describe('businessService', () => {
 
     it('throws InvalidBusinessType for an invalid type', async () => {
       await expect(
-        service().createBusiness({ name: 'Test', type: 'not-a-type' } as any),
+        service().createBusiness({ ...validCreate, type: 'not-a-type' } as any),
       ).rejects.toThrow(InvalidBusinessType);
+      expect(businessDAO.createBusiness).not.toHaveBeenCalled();
+    });
+
+    it('throws ValidationError when owner is missing', async () => {
+      await expect(
+        service().createBusiness({ ...validCreate, source: 'user' } as any),
+      ).rejects.toThrow(ValidationError);
+      expect(businessDAO.createBusiness).not.toHaveBeenCalled();
+    });
+
+    it('throws ValidationError when source is osm with owner', async () => {
+      await expect(
+        service().createBusiness({
+          ...validCreate,
+          owner_user_id: 'a1b2c3d4-0000-0000-0000-000000000005',
+        } as any),
+      ).rejects.toThrow(ValidationError);
       expect(businessDAO.createBusiness).not.toHaveBeenCalled();
     });
   });

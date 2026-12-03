@@ -73,8 +73,8 @@ describe('check-in route', () => {
 
     test('POST returns 404 for a soft-deleted location', async () => {
       const { rows } = await pool.query(
-        `INSERT INTO locations (business_id, address, lat, lng, geofence_radius, deleted, deleted_at)
-     VALUES ($1, 'Gone', 1, 1, 50, true, now()) RETURNING id`,
+        `INSERT INTO locations (business_id, address, lat, lng, geofence_radius, deleted, deleted_at, source)
+     VALUES ($1, 'Gone', 1, 1, 50, true, now(), 'osm') RETURNING id`,
         [TEST_IDS.business1],
       );
 

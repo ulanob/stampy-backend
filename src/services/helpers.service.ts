@@ -1,4 +1,10 @@
-import { NotFoundError, ValidationError, AccountDeletedError } from '../utils/validators';
+import {
+  NotFoundError,
+  ValidationError,
+  AccountDeletedError,
+  validateUUID,
+} from '../utils/validators';
+import { RECORD_SOURCES, Provenance } from '../models/shared.types';
 import type { User } from '../models/user.model';
 
 export async function assertExists(
@@ -61,4 +67,18 @@ export function isUniqueViolation(err: unknown, constraint: string): boolean {
 
 export function toCents(value: number): number {
   return Math.round(value * 100);
+}
+
+// Mirrors the *_provenance_check constraints: private rows have an owner, shared rows never do.
+export function validateProvenance(p: Provenance): void {
+  if (!(RECORD_SOURCES as readonly string[]).includes(p.source)) {
+    throw new ValidationError('Invalid source');
+  }
+  if (p.source === 'osm' && p.owner_user_id !== null) {
+    throw new ValidationError('osm rows cannot have an owner');
+  }
+  if (p.source === 'user') {
+    if (!p.owner_user_id) throw new ValidationError('user rows require owner_user_id');
+    validateUUID(p.owner_user_id);
+  }
 }

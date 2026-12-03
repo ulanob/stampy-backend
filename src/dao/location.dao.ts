@@ -22,8 +22,12 @@ export function createLocationDAO(pool: Pool): LocationDAO {
         address,
         lat,
         lng,
-        geofence_radius)
-      VALUES ($1, $2, $3, $4, $5)
+        geofence_radius,
+        source, 
+        external_id, 
+        owner_user_id, 
+        imported_at)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
       RETURNING
         ${locationColumns}`;
 
@@ -33,6 +37,10 @@ export function createLocationDAO(pool: Pool): LocationDAO {
         fields.lat,
         fields.lng,
         fields.geofence_radius,
+        fields.source,
+        fields.external_id,
+        fields.owner_user_id,
+        fields.imported_at,
       ];
 
       const result = await pool.query(sqlString, inputs);
@@ -145,6 +153,10 @@ const locationColumns = `
   deleted_at,
   created_at,
   updated_at
+  source, 
+  external_id, 
+  owner_user_id, 
+  imported_at
 `;
 
 function mapDbRowToLocation(row: Location): Location {
@@ -159,5 +171,9 @@ function mapDbRowToLocation(row: Location): Location {
     deleted_at: row.deleted_at ? new Date(row.deleted_at) : null,
     created_at: new Date(row.created_at),
     updated_at: new Date(row.updated_at),
+    source: row.source,
+    external_id: row.external_id ?? null,
+    owner_user_id: row.owner_user_id ?? null,
+    imported_at: row.imported_at ? new Date(row.imported_at) : null,
   };
 }

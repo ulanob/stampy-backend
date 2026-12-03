@@ -6,7 +6,7 @@ import {
   validateUUID,
   ValidationError,
 } from '../utils/validators';
-import { requireFields } from './helpers.service';
+import { requireFields, validateProvenance } from './helpers.service';
 
 export type BusinessService = {
   createBusiness(fields: CreateBusinessInput): Promise<Business>;
@@ -20,8 +20,9 @@ export function createBusinessService(businessDAO: BusinessDAO): BusinessService
   return {
     async createBusiness(fields: CreateBusinessInput): Promise<Business> {
       // check required fields
-      requireFields(fields, ['name', 'type']);
+      requireFields(fields, ['name', 'type', 'source']);
       validateBusinessType(fields.type);
+      validateProvenance(fields);
 
       return await businessDAO.createBusiness(fields);
     },

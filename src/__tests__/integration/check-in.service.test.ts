@@ -131,26 +131,48 @@ describe('check-in service — real DAOs feeding selectRelevantCards and the eli
   });
 
   test('returns an empty result at a business where the user has no cards', async () => {
-    const business = await businessDAO.createBusiness({ name: 'No Cards Here', type: 'cafe' });
+    const business = await businessDAO.createBusiness({
+      name: 'No Cards Here',
+      type: 'cafe',
+      external_id: null,
+      owner_user_id: null,
+      imported_at: null,
+      source: 'osm',
+    });
     const location = await locationDAO.createLocation({
       business_id: business.id,
       address: '1 Empty St',
       lat: 1,
       lng: 1,
       geofence_radius: 50,
+      external_id: null,
+      owner_user_id: null,
+      imported_at: null,
+      source: 'osm',
     });
 
     expect(await service.checkIn(location.id, TEST_IDS.user1)).toEqual(emptyResultAt(location.id));
   });
 
   test('returns an empty result when the only matching gift card has no events (derived balance 0)', async () => {
-    const business = await businessDAO.createBusiness({ name: 'Zero Balance Co', type: 'retail' });
+    const business = await businessDAO.createBusiness({
+      name: 'Zero Balance Co',
+      type: 'retail',
+      external_id: null,
+      owner_user_id: null,
+      imported_at: null,
+      source: 'osm',
+    });
     const location = await locationDAO.createLocation({
       business_id: business.id,
       address: '2 Empty St',
       lat: 1,
       lng: 1,
       geofence_radius: 50,
+      external_id: null,
+      owner_user_id: null,
+      imported_at: null,
+      source: 'osm',
     });
     await giftCardDAO.createGiftCard(
       {

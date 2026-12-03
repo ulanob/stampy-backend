@@ -1,4 +1,5 @@
-export interface Location {
+import { Provenance } from './shared.types';
+export interface Location extends Provenance {
   id: string;
   business_id: string;
   address: string;

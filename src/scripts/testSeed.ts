@@ -35,10 +35,10 @@ export async function seed() {
     // --- BUSINESSES ---
     await client.query(
       `
-      INSERT INTO businesses (id, name, type)
+      INSERT INTO businesses (id, name, type, source, external_id, imported_at)
       VALUES
-        ($1, 'Test Business 1', 'cafe'),
-        ($2, 'Test Business 2', 'retail')
+        ($1, 'Test Business 1', 'cafe', 'osm', 'test-osm-business-1', now()),
+        ($2, 'Test Business 2', 'retail', 'osm', 'test-osm-business-2', now())
     `,
       [TEST_IDS.business1, TEST_IDS.business2],
     );
@@ -46,10 +46,10 @@ export async function seed() {
     // --- LOCATIONS ---
     await client.query(
       `
-      INSERT INTO locations (id, business_id, address, lat, lng, geofence_radius)
+      INSERT INTO locations (id, business_id, address, lat, lng, geofence_radius, source, external_id, imported_at)
       VALUES
-        ($1, $2, '123 Main St', 49.2827, -123.1207, 100),
-        ($3, $4, '456 Main St', 49.2837, -123.1217, 100)
+        ($1, $2, '123 Main St', 49.2827, -123.1207, 100, 'osm', 'test-osm-location-1', now()),
+        ($3, $4, '456 Main St', 49.2837, -123.1217, 100, 'osm', 'test-osm-location-2', now())
     `,
       [TEST_IDS.location1, TEST_IDS.business1, TEST_IDS.location2, TEST_IDS.business2],
     );
@@ -175,6 +175,7 @@ export async function seed() {
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('❌ Test seed failed, rolled back:', err);
+    throw err;
   } finally {
     client.release();
   }

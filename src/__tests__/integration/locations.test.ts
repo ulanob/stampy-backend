@@ -67,7 +67,7 @@ describe('locations', () => {
 
   test('GET /api/v1/locations?business_id= returns 404 when the business has no locations', async () => {
     const { rows } = await pool.query(
-      `INSERT INTO businesses (name, type) VALUES ('No Locations Yet', 'retail') RETURNING id`,
+      `INSERT INTO businesses (name, type, source) VALUES ('No Locations Yet', 'retail', 'osm') RETURNING id`,
     );
 
     const response = await request(BASE_URL)
@@ -100,8 +100,8 @@ describe('locations', () => {
 
   test('GET /api/v1/locations/:id returns 404 for a soft-deleted location', async () => {
     const { rows } = await pool.query(
-      `INSERT INTO locations (business_id, address, lat, lng, geofence_radius, deleted, deleted_at)
-       VALUES ($1, 'Gone', 1, 1, 50, true, now()) RETURNING id`,
+      `INSERT INTO locations (business_id, address, lat, lng, geofence_radius, source, deleted, deleted_at)
+       VALUES ($1, 'Gone', 1, 1, 50, 'osm', true, now()) RETURNING id`,
       [TEST_IDS.business1],
     );
 

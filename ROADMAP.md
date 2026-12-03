@@ -53,7 +53,7 @@ Branch: `feat/check-in`
 
 Branches: `feat/auth-jwt` first, then one branch per remaining step.
 
-- [x] **Stampy AWS account:** dedicated `stampy-dev` account, region `ca-central-1`. 
+- [x] **Stampy AWS account:** dedicated `stampy-dev` account, region `ca-central-1`.
 - [x] **Cognito user pool:** email sign-in, public app client (SRP/refresh, `USER_PASSWORD_AUTH` dev only, code grant + PKCE).
   - [x] `COGNITO_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID` are in `.env.example` (`cognitoConfig` reads only the pool ID and client ID; the region is read by the test helper)
 - [x] **JWT verification** (`aws-jwt-verify`, access tokens, verifier injected so tests can fake it)

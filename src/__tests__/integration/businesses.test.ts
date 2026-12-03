@@ -60,8 +60,8 @@ describe('businesses', () => {
 
   test('GET /api/v1/businesses/:id returns 404 for a soft-deleted business', async () => {
     const { rows } = await pool.query(
-      `INSERT INTO businesses (name, type, deleted, deleted_at)
-       VALUES ('Gone', 'cafe', true, now()) RETURNING id`,
+      `INSERT INTO businesses (name, type, source, deleted, deleted_at)
+      VALUES ('Gone', 'cafe', 'osm', true, now()) RETURNING id`,
     );
 
     await request(BASE_URL).get(`/api/v1/businesses/${rows[0].id}`).set(auth).expect(404);

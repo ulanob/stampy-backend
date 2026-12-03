@@ -5,6 +5,7 @@ import {
   assertExists,
   requireFields,
   validateCoordinates,
+  validateProvenance,
   validateRadius,
 } from './helpers.service';
 
@@ -24,8 +25,9 @@ export function createLocationService(
   return {
     async createLocation(fields: CreateLocationInput): Promise<Location> {
       // check required fields
-      requireFields(fields, ['address', 'business_id', 'geofence_radius', 'lat', 'lng']);
+      requireFields(fields, ['address', 'business_id', 'geofence_radius', 'lat', 'lng', 'source']);
 
+      validateProvenance(fields);
       validateUUID(fields.business_id);
       validateCoordinates(fields.lat, fields.lng);
       validateRadius(fields.geofence_radius);

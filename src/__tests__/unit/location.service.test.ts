@@ -53,6 +53,10 @@ describe('locationService', () => {
       lat: 49.2827,
       lng: -123.1207,
       geofence_radius: 100,
+      source: 'osm' as const,
+      external_id: null,
+      owner_user_id: null,
+      imported_at: null,
     };
 
     it('creates a location with valid fields', async () => {
@@ -119,6 +123,23 @@ describe('locationService', () => {
     it('accepts lat/lng of 0', async () => {
       await service().createLocation({ ...validFields, lat: 0, lng: 0 });
       expect(locationDAO.createLocation).toHaveBeenCalled();
+    });
+
+    it('throws ValidationError when owner is missing', async () => {
+      await expect(
+        service().createLocation({ ...validFields, source: 'user' } as any),
+      ).rejects.toThrow(ValidationError);
+      expect(locationDAO.createLocation).not.toHaveBeenCalled();
+    });
+
+    it('throws ValidationError when source is osm with owner', async () => {
+      await expect(
+        service().createLocation({
+          ...validFields,
+          owner_user_id: 'a1b2c3d4-0000-0000-0000-000000000005',
+        } as any),
+      ).rejects.toThrow(ValidationError);
+      expect(locationDAO.createLocation).not.toHaveBeenCalled();
     });
   });
 

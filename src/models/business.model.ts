@@ -1,4 +1,5 @@
-export interface Business {
+import { Provenance } from './shared.types';
+export interface Business extends Provenance {
   id: string;
   name: string;
   type: BusinessType;

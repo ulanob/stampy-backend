@@ -15,14 +15,26 @@ export function createBusinessDAO(pool: Pool): BusinessDAO {
   return {
     async createBusiness(fields: CreateBusinessInput): Promise<Business> {
       const sqlString = `
-      INSERT INTO ${businessTableName}
-        (name,
-        type)
-      VALUES ($1, $2)
-      RETURNING
-        ${businessColumns}`;
+        INSERT INTO ${businessTableName}
+          (
+          name, 
+          type, 
+          source, 
+          external_id, 
+          owner_user_id, 
+          imported_at)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        RETURNING 
+          ${businessColumns}`;
 
-      const inputs = [fields.name, fields.type];
+      const inputs = [
+        fields.name,
+        fields.type,
+        fields.source,
+        fields.external_id,
+        fields.owner_user_id,
+        fields.imported_at,
+      ];
 
       const result = await pool.query(sqlString, inputs);
 
@@ -114,7 +126,11 @@ const businessColumns = `
   deleted,
   deleted_at,
   created_at,
-  updated_at
+  updated_at,
+  source, 
+  external_id, 
+  owner_user_id, 
+  imported_at
 `;
 
 function mapDbRowToBusiness(row: Business): Business {
@@ -126,5 +142,9 @@ function mapDbRowToBusiness(row: Business): Business {
     deleted_at: row.deleted_at ? new Date(row.deleted_at) : null,
     created_at: new Date(row.created_at),
     updated_at: new Date(row.updated_at),
+    source: row.source,
+    external_id: row.external_id ?? null,
+    owner_user_id: row.owner_user_id ?? null,
+    imported_at: row.imported_at ? new Date(row.imported_at) : null,
   };
 }
