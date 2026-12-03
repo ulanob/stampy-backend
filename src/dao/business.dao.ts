@@ -1,12 +1,13 @@
 import { Pool } from 'pg';
 import { Business, CreateBusinessInput, UpdateBusinessInput } from '../models/business.model';
+import { visibleTo } from './visibility';
 
 const businessTableName = 'businesses';
 
 export type BusinessDAO = {
   createBusiness(fields: CreateBusinessInput): Promise<Business>;
-  getAllBusinesses(includeDeleted?: boolean): Promise<Business[]>;
-  getBusinessByID(id: string, includeDeleted?: boolean): Promise<Business | null>;
+  getAllBusinesses(viewerId: string, includeDeleted?: boolean): Promise<Business[]>;
+  getBusinessByID(id: string, viewerId: string, includeDeleted?: boolean): Promise<Business | null>;
   updateBusinessByID(id: string, updates: UpdateBusinessInput): Promise<Business | null>;
   deleteBusinessByID(id: string): Promise<void>;
 };
@@ -15,44 +16,57 @@ export function createBusinessDAO(pool: Pool): BusinessDAO {
   return {
     async createBusiness(fields: CreateBusinessInput): Promise<Business> {
       const sqlString = `
-      INSERT INTO ${businessTableName}
-        (name,
-        type)
-      VALUES ($1, $2)
-      RETURNING
-        ${businessColumns}`;
+        INSERT INTO ${businessTableName}
+          (
+          name, 
+          type, 
+          source, 
+          external_id, 
+          owner_user_id, 
+          imported_at)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        RETURNING 
+          ${businessColumns}`;
 
-      const inputs = [fields.name, fields.type];
+      const inputs = [
+        fields.name,
+        fields.type,
+        fields.source,
+        fields.external_id,
+        fields.owner_user_id,
+        fields.imported_at,
+      ];
 
       const result = await pool.query(sqlString, inputs);
 
       return mapDbRowToBusiness(result.rows[0]);
     },
 
-    async getAllBusinesses(includeDeleted: boolean = false): Promise<Business[]> {
+    async getAllBusinesses(viewerId: string, includeDeleted: boolean = false): Promise<Business[]> {
       const sqlString = `
-      SELECT
-        ${businessColumns}
-      FROM ${businessTableName}
-      ${includeDeleted ? '' : 'WHERE deleted = false'}
-      ORDER BY created_at DESC;`;
+  SELECT ${businessColumns}
+  FROM ${businessTableName}
+  WHERE ${visibleTo(businessTableName, 1)}
+  ${includeDeleted ? '' : 'AND deleted = false'}
+  ORDER BY created_at DESC;`;
+      const result = await pool.query(sqlString, [viewerId]);
 
-      const result = await pool.query(sqlString);
       const rows = result.rows;
 
       return rows.map((row) => mapDbRowToBusiness(row));
     },
 
-    async getBusinessByID(id: string, includeDeleted: boolean = false): Promise<Business | null> {
+    async getBusinessByID(
+      id: string,
+      viewerId: string,
+      includeDeleted: boolean = false,
+    ): Promise<Business | null> {
       const sqlString = `
-          SELECT
-            ${businessColumns}
-          FROM ${businessTableName}
-          WHERE id = $1
-          ${includeDeleted ? '' : 'AND deleted = false'}
-          `;
-
-      const result = await pool.query(sqlString, [id]);
+  SELECT ${businessColumns}
+  FROM ${businessTableName}
+  WHERE id = $1 AND ${visibleTo(businessTableName, 2)}
+  ${includeDeleted ? '' : 'AND deleted = false'}`;
+      const result = await pool.query(sqlString, [id, viewerId]);
       const row = result.rows[0];
       if (!row) return null;
 
@@ -114,7 +128,11 @@ const businessColumns = `
   deleted,
   deleted_at,
   created_at,
-  updated_at
+  updated_at,
+  source, 
+  external_id, 
+  owner_user_id, 
+  imported_at
 `;
 
 function mapDbRowToBusiness(row: Business): Business {
@@ -126,5 +144,9 @@ function mapDbRowToBusiness(row: Business): Business {
     deleted_at: row.deleted_at ? new Date(row.deleted_at) : null,
     created_at: new Date(row.created_at),
     updated_at: new Date(row.updated_at),
+    source: row.source,
+    external_id: row.external_id ?? null,
+    owner_user_id: row.owner_user_id ?? null,
+    imported_at: row.imported_at ? new Date(row.imported_at) : null,
   };
 }

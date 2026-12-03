@@ -4,11 +4,11 @@ import { validateUUID, handleRouteError } from '@/src/utils/validators';
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireAuth(request);
+    const user = await requireAuth(request);
     const { id } = await params;
     validateUUID(id.trim());
 
-    const location = await locationService.getLocationByID(id.trim());
+    const location = await locationService.getLocationByID(id, user.id);
 
     return NextResponse.json(location, { status: 200 });
   } catch (error) {

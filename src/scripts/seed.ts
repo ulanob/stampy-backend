@@ -8,10 +8,10 @@ async function seed() {
 
     // --- BUSINESSES ---
     const { rows: businesses } = await client.query(`
-      INSERT INTO businesses (id, name, type)
+      INSERT INTO businesses (id, name, type, source, external_id, imported_at)
       VALUES
-        (gen_random_uuid(), 'Test Business 1', 'cafe'),
-        (gen_random_uuid(), 'Test Business 2', 'retail')
+        (gen_random_uuid(), 'Test Business 1', 'cafe', 'osm', 'dev-osm-business-1', now()),
+        (gen_random_uuid(), 'Test Business 2', 'retail', 'osm', 'dev-osm-business-2', now())
       RETURNING id
     `);
     const [businessId1, businessId2] = businesses.map((b) => b.id);
@@ -19,10 +19,10 @@ async function seed() {
     // --- LOCATIONS ---
     const { rows: locations } = await client.query(
       `
-      INSERT INTO locations (id, business_id, address, lat, lng, geofence_radius)
+      INSERT INTO locations (id, business_id, address, lat, lng, geofence_radius, source, external_id, imported_at)
       VALUES
-        (gen_random_uuid(), $1, '123 Main St', 49.2827, -123.1207, 100),
-        (gen_random_uuid(), $2, '456 Main St', 49.2837, -123.1217, 100)
+        (gen_random_uuid(), $1, '123 Main St', 49.2827, -123.1207, 100, 'osm', 'dev-osm-location-1', now()),
+        (gen_random_uuid(), $2, '456 Main St', 49.2837, -123.1217, 100, 'osm', 'dev-osm-location-2', now())
       RETURNING id
     `,
       [businessId1, businessId2],
@@ -121,6 +121,7 @@ async function seed() {
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('❌ Seed failed, rolled back:', err);
+    process.exitCode = 1;
   } finally {
     client.release();
     await pool.end();

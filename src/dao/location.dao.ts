@@ -1,13 +1,18 @@
 import { Pool } from 'pg';
 import { Location, CreateLocationInput, UpdateLocationInput } from '@/src/models/index.model';
+import { visibleTo } from './visibility';
 
 const locationTableName = 'locations';
 
 export type LocationDAO = {
   createLocation(fields: CreateLocationInput): Promise<Location>;
-  getAllLocations(includeDeleted?: boolean): Promise<Location[]>;
-  getLocationByID(id: string, includeDeleted?: boolean): Promise<Location | null>;
-  getLocationsByBusinessID(businessId: string, includeDeleted?: boolean): Promise<Location[]>;
+  getAllLocations(viewerId: string, includeDeleted?: boolean): Promise<Location[]>;
+  getLocationByID(id: string, viewerId: string, includeDeleted?: boolean): Promise<Location | null>;
+  getLocationsByBusinessID(
+    businessId: string,
+    viewerId: string,
+    includeDeleted?: boolean,
+  ): Promise<Location[]>;
   updateLocationByID(id: string, updates: UpdateLocationInput): Promise<Location | null>;
   deleteLocationByID(id: string): Promise<void>;
 };
@@ -22,8 +27,12 @@ export function createLocationDAO(pool: Pool): LocationDAO {
         address,
         lat,
         lng,
-        geofence_radius)
-      VALUES ($1, $2, $3, $4, $5)
+        geofence_radius,
+        source, 
+        external_id, 
+        owner_user_id, 
+        imported_at)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
       RETURNING
         ${locationColumns}`;
 
@@ -33,6 +42,10 @@ export function createLocationDAO(pool: Pool): LocationDAO {
         fields.lat,
         fields.lng,
         fields.geofence_radius,
+        fields.source,
+        fields.external_id,
+        fields.owner_user_id,
+        fields.imported_at,
       ];
 
       const result = await pool.query(sqlString, inputs);
@@ -40,28 +53,33 @@ export function createLocationDAO(pool: Pool): LocationDAO {
       return mapDbRowToLocation(result.rows[0]);
     },
 
-    async getAllLocations(includeDeleted: boolean = false): Promise<Location[]> {
+    async getAllLocations(viewerId: string, includeDeleted: boolean = false): Promise<Location[]> {
       const sqlString = `
         SELECT ${locationColumns}
         FROM ${locationTableName}
-        ${includeDeleted ? '' : 'WHERE deleted = false'}
+        WHERE ${visibleTo(locationTableName, 1)}
+        ${includeDeleted ? '' : 'AND deleted = false'}
         ORDER BY created_at DESC;`;
 
-      const result = await pool.query(sqlString);
+      const result = await pool.query(sqlString, [viewerId]);
       const rows = result.rows;
 
       return rows.map((row) => mapDbRowToLocation(row));
     },
 
-    async getLocationByID(id: string, includeDeleted: boolean = false): Promise<Location | null> {
+    async getLocationByID(
+      id: string,
+      viewerId: string,
+      includeDeleted: boolean = false,
+    ): Promise<Location | null> {
       const sqlString = `
         SELECT ${locationColumns}
         FROM ${locationTableName}
-        WHERE id = $1
+        WHERE id = $1 AND ${visibleTo(locationTableName, 2)}
         ${includeDeleted ? '' : 'AND deleted = false'}
       `;
 
-      const result = await pool.query(sqlString, [id]);
+      const result = await pool.query(sqlString, [id, viewerId]);
       const row = result.rows[0];
       if (!row) return null;
 
@@ -70,17 +88,18 @@ export function createLocationDAO(pool: Pool): LocationDAO {
 
     async getLocationsByBusinessID(
       businessId: string,
+      viewerId: string,
       includeDeleted: boolean = false,
     ): Promise<Location[]> {
       const sqlString = `
       SELECT ${locationColumns}
       FROM ${locationTableName}
-      WHERE business_id = $1
+      WHERE business_id = $1 AND ${visibleTo(locationTableName, 2)}
       ${includeDeleted ? '' : 'AND deleted = false'}
         ORDER BY created_at DESC;
       `;
 
-      const result = await pool.query(sqlString, [businessId]);
+      const result = await pool.query(sqlString, [businessId, viewerId]);
       const rows = result.rows;
 
       return rows.map((row) => mapDbRowToLocation(row));
@@ -145,6 +164,10 @@ const locationColumns = `
   deleted_at,
   created_at,
   updated_at
+  source, 
+  external_id, 
+  owner_user_id, 
+  imported_at
 `;
 
 function mapDbRowToLocation(row: Location): Location {
@@ -159,5 +182,9 @@ function mapDbRowToLocation(row: Location): Location {
     deleted_at: row.deleted_at ? new Date(row.deleted_at) : null,
     created_at: new Date(row.created_at),
     updated_at: new Date(row.updated_at),
+    source: row.source,
+    external_id: row.external_id ?? null,
+    owner_user_id: row.owner_user_id ?? null,
+    imported_at: row.imported_at ? new Date(row.imported_at) : null,
   };
 }

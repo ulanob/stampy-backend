@@ -19,11 +19,11 @@ The server can't curate a list of every business location, and users shouldn't h
 
 ### 1. Two kinds of rows
 
-| | Shared | Private |
-|---|---|---|
-| `source` | `osm` | `user` |
-| `owner_user_id` | `NULL` | the creator |
-| Visible to | everyone | only the owner |
+|                 | Shared   | Private        |
+| --------------- | -------- | -------------- |
+| `source`        | `osm`    | `user`         |
+| `owner_user_id` | `NULL`   | the creator    |
+| Visible to      | everyone | only the owner |
 
 Visibility rule, applied on every read of businesses and locations: `owner_user_id IS NULL OR owner_user_id = <token user>`.
 
@@ -41,6 +41,7 @@ On both `businesses` and `locations`:
 - `UNIQUE (source, external_id)` where `external_id IS NOT NULL`: makes imports idempotent
 
 `external_id` meaning:
+
 - **business, `osm`:** a brand identifier. I believe OSM chains are commonly tagged with a `brand:wikidata` value; confirm in the spike, and fall back to a normalised brand name if it is too sparse.
 - **location, `osm`:** the OSM element, such as `node/123456`.
 - **`user` rows:** `NULL`.
@@ -109,7 +110,11 @@ The OSM side sits behind an interface (Strategy plus dependency inversion, the s
 
 ```ts
 interface LocationSource {
-  searchChains(query: string, near: { lat: number; lng: number }, radiusMeters: number): Promise<ImportedBusiness[]>;
+  searchChains(
+    query: string,
+    near: { lat: number; lng: number },
+    radiusMeters: number,
+  ): Promise<ImportedBusiness[]>;
 }
 ```
 
@@ -133,14 +138,14 @@ Tests run against recorded fixtures, not the live API.
 
 Each step is one branch, and each is useful if the next one slips.
 
-| # | Branch | Estimate |
-|---|---|---|
-| 1 | `feat/location-visibility`: `source`, `external_id`, `owner_user_id` and constraints; visibility filter on business and location reads; `[]` for zero locations | about 1 day |
-| 2 | `feat/nearby-locations`: the endpoint, with `EXPLAIN` checks on load data | 1-1.5 days |
-| 3 | `feat/add-card-with-business`: `new_business` on card creation, duplicate guard | 1-2 days |
-| 4 | Spike: a throwaway script (`tsx`, not committed to the app) that queries both Nominatim and Overpass for a few brands near you and prints a comparison (result counts, name and tag quality, timings). Read each service's usage policy. Pick one and update this document | 0.5-1 day |
-| 5 | `feat/osm-location-source`: provider, upsert, search endpoint, fixtures | 3-4 days |
-| 6 | Seed script for popular chains, built on the same import | about 0.5 day |
+| #   | Branch                                                                                                                                                                                                                                                                     | Estimate      |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| 1   | `feat/location-visibility`: `source`, `external_id`, `owner_user_id` and constraints; visibility filter on business and location reads; `[]` for zero locations                                                                                                            | about 1 day   |
+| 2   | `feat/nearby-locations`: the endpoint, with `EXPLAIN` checks on load data                                                                                                                                                                                                  | 1-1.5 days    |
+| 3   | `feat/add-card-with-business`: `new_business` on card creation, duplicate guard                                                                                                                                                                                            | 1-2 days      |
+| 4   | Spike: a throwaway script (`tsx`, not committed to the app) that queries both Nominatim and Overpass for a few brands near you and prints a comparison (result counts, name and tag quality, timings). Read each service's usage policy. Pick one and update this document | 0.5-1 day     |
+| 5   | `feat/osm-location-source`: provider, upsert, search endpoint, fixtures                                                                                                                                                                                                    | 3-4 days      |
+| 6   | Seed script for popular chains, built on the same import                                                                                                                                                                                                                   | about 0.5 day |
 
 Steps 1 to 3 are needed whatever happens with OSM, because user-created is the fallback. Step 6 is cheap once step 5 exists.
 
@@ -150,13 +155,13 @@ Both seed scripts break when `source` becomes `NOT NULL`, so step 1 updates them
 
 `testSeed.ts` today has two businesses and two locations about 130 m apart, both with cards for `user1`. Existing rows become `osm` rows with synthetic `external_id` values, since most test data is shared by nature. Add cases for the new rules, each isolated so one rule is tested at a time:
 
-| Case | Tests |
-|---|---|
-| A business and location with no card for `user1` | `nearby` excludes businesses the user has no card for |
+| Case                                                                                                                          | Tests                                                                                    |
+| ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| A business and location with no card for `user1`                                                                              | `nearby` excludes businesses the user has no card for                                    |
 | A second user (no Cognito identity needed) who owns a private business and location, with a card for `user1` on that business | The visibility filter alone keeps it out, since the card rule would otherwise include it |
-| A far-away location for an existing business | The bounding box excludes it |
-| An expired stamp card and a cancelled gift card, each on its own business | The usable-card status rule |
-| Locations at known distances | Ordering and the clamped `limit` |
+| A far-away location for an existing business                                                                                  | The bounding box excludes it                                                             |
+| An expired stamp card and a cancelled gift card, each on its own business                                                     | The usable-card status rule                                                              |
+| Locations at known distances                                                                                                  | Ordering and the clamped `limit`                                                         |
 
 `clearAll()` needs no change: it deletes users first, and `ON DELETE CASCADE` on `owner_user_id` removes the private rows with them.
 
@@ -170,7 +175,6 @@ OSM provider tests use recorded fixtures, never the live API.
 - Business identity for chains: `brand:wikidata` versus a normalised name.
 - Import radius around the user (about 25 km as a starting point).
 - Default `nearby` search radius.
-- What to do with existing seed locations (`osm` with synthetic IDs, or `user`).
 
 ## Out of scope for v1
 

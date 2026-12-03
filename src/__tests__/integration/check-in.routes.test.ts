@@ -2,6 +2,7 @@ import request from 'supertest';
 import { seed, clearAll, TEST_IDS } from '../../scripts/testSeed';
 import { authHeader } from '../helpers/auth';
 import pool from '../../lib/db';
+import { insertOtherUser, insertPrivateLocation } from '../helpers/visibility';
 
 const BASE_URL = process.env.TEST_BASE_URL ?? 'http://localhost:3001';
 
@@ -71,10 +72,18 @@ describe('check-in route', () => {
       expect(response.body.error).toBeDefined();
     });
 
+    test("POST returns 404 for another user's private location", async () => {
+      const otherId = await insertOtherUser();
+      const locId = await insertPrivateLocation(TEST_IDS.business1, otherId);
+
+      const response = await checkIn(locId).expect(404);
+      expect(response.body.error).toBeDefined();
+    });
+
     test('POST returns 404 for a soft-deleted location', async () => {
       const { rows } = await pool.query(
-        `INSERT INTO locations (business_id, address, lat, lng, geofence_radius, deleted, deleted_at)
-     VALUES ($1, 'Gone', 1, 1, 50, true, now()) RETURNING id`,
+        `INSERT INTO locations (business_id, address, lat, lng, geofence_radius, deleted, deleted_at, source)
+     VALUES ($1, 'Gone', 1, 1, 50, true, now(), 'osm') RETURNING id`,
         [TEST_IDS.business1],
       );
 

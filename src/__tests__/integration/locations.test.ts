@@ -2,6 +2,11 @@ import request from 'supertest';
 import { seed, clearAll, TEST_IDS } from '../../scripts/testSeed';
 import pool from '../../lib/db';
 import { authHeader } from '../helpers/auth';
+import {
+  insertOtherUser,
+  insertPrivateBusiness,
+  insertPrivateLocation,
+} from '../helpers/visibility';
 
 const BASE_URL = process.env.TEST_BASE_URL ?? 'http://localhost:3001';
 
@@ -65,17 +70,17 @@ describe('locations', () => {
     expect(response.body.error).toBeDefined();
   });
 
-  test('GET /api/v1/locations?business_id= returns 404 when the business has no locations', async () => {
+  test('GET /api/v1/locations?business_id= returns [] when the business has no locations', async () => {
     const { rows } = await pool.query(
-      `INSERT INTO businesses (name, type) VALUES ('No Locations Yet', 'retail') RETURNING id`,
+      `INSERT INTO businesses (name, type, source) VALUES ('No Locations Yet', 'retail', 'osm') RETURNING id`,
     );
 
     const response = await request(BASE_URL)
       .get(`/api/v1/locations?business_id=${rows[0].id}`)
       .set(auth)
-      .expect(404);
+      .expect(200);
 
-    expect(response.body.error).toBeDefined();
+    expect(response.body).toEqual([]);
   });
 
   test('GET /api/v1/locations/:id returns a location', async () => {
@@ -100,8 +105,8 @@ describe('locations', () => {
 
   test('GET /api/v1/locations/:id returns 404 for a soft-deleted location', async () => {
     const { rows } = await pool.query(
-      `INSERT INTO locations (business_id, address, lat, lng, geofence_radius, deleted, deleted_at)
-       VALUES ($1, 'Gone', 1, 1, 50, true, now()) RETURNING id`,
+      `INSERT INTO locations (business_id, address, lat, lng, geofence_radius, source, deleted, deleted_at)
+       VALUES ($1, 'Gone', 1, 1, 50, 'osm', true, now()) RETURNING id`,
       [TEST_IDS.business1],
     );
 
@@ -115,4 +120,38 @@ describe('locations', () => {
       await request(BASE_URL)[m](url).set(auth).send({}).expect(405);
     },
   );
+
+  describe('visibility', () => {
+    test("another user's private location is a 404 and absent from lists", async () => {
+      const otherId = await insertOtherUser();
+      const locId = await insertPrivateLocation(TEST_IDS.business1, otherId);
+
+      await request(BASE_URL).get(`/api/v1/locations/${locId}`).set(auth).expect(404);
+
+      const all = await request(BASE_URL).get('/api/v1/locations').set(auth).expect(200);
+      expect(all.body.map((l: { id: string }) => l.id)).not.toContain(locId);
+
+      const byBusiness = await request(BASE_URL)
+        .get(`/api/v1/locations?business_id=${TEST_IDS.business1}`)
+        .set(auth)
+        .expect(200);
+      expect(byBusiness.body.map((l: { id: string }) => l.id)).not.toContain(locId);
+    });
+
+    test("locations of another user's private business are a 404", async () => {
+      const otherId = await insertOtherUser();
+      const businessId = await insertPrivateBusiness(otherId);
+      await insertPrivateLocation(businessId, otherId); // non-empty, so only visibility can 404
+
+      await request(BASE_URL)
+        .get(`/api/v1/locations?business_id=${businessId}`)
+        .set(auth)
+        .expect(404);
+    });
+
+    test("the caller's own private location is visible", async () => {
+      const ownId = await insertPrivateLocation(TEST_IDS.business1, TEST_IDS.user1);
+      await request(BASE_URL).get(`/api/v1/locations/${ownId}`).set(auth).expect(200);
+    });
+  });
 });

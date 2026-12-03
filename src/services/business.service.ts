@@ -6,30 +6,36 @@ import {
   validateUUID,
   ValidationError,
 } from '../utils/validators';
-import { requireFields } from './helpers.service';
+import { requireFields, validateProvenance } from './helpers.service';
 
 export type BusinessService = {
   createBusiness(fields: CreateBusinessInput): Promise<Business>;
-  getAllBusinesses(includeDeleted?: boolean): Promise<Business[]>;
-  getBusinessByID(id: string, includeDeleted?: boolean): Promise<Business>;
+  getAllBusinesses(viewerId: string, includeDeleted?: boolean): Promise<Business[]>;
+  getBusinessByID(id: string, viewerId: string, includeDeleted?: boolean): Promise<Business>;
   updateBusinessByID(id: string, updates: UpdateBusinessInput): Promise<Business>;
-  deleteBusinessByID(id: string): Promise<void>;
+  deleteBusinessByID(id: string, viewerId: string): Promise<void>;
 };
 
 export function createBusinessService(businessDAO: BusinessDAO): BusinessService {
   return {
     async createBusiness(fields: CreateBusinessInput): Promise<Business> {
       // check required fields
-      requireFields(fields, ['name', 'type']);
+      requireFields(fields, ['name', 'type', 'source']);
       validateBusinessType(fields.type);
+      validateProvenance(fields);
 
       return await businessDAO.createBusiness(fields);
     },
 
-    async getBusinessByID(id: string, includeDeleted: boolean = false): Promise<Business> {
+    async getBusinessByID(
+      id: string,
+      viewerId: string,
+      includeDeleted: boolean = false,
+    ): Promise<Business> {
       validateUUID(id);
+      validateUUID(viewerId);
 
-      const fetchedBusiness = await businessDAO.getBusinessByID(id, includeDeleted);
+      const fetchedBusiness = await businessDAO.getBusinessByID(id, viewerId, includeDeleted);
 
       if (!fetchedBusiness) {
         throw new NotFoundError('Could not find business');
@@ -38,8 +44,10 @@ export function createBusinessService(businessDAO: BusinessDAO): BusinessService
       return fetchedBusiness;
     },
 
-    async getAllBusinesses(includeDeleted: boolean = false): Promise<Business[]> {
-      return businessDAO.getAllBusinesses(includeDeleted);
+    async getAllBusinesses(viewerId: string, includeDeleted: boolean = false): Promise<Business[]> {
+      validateUUID(viewerId);
+
+      return businessDAO.getAllBusinesses(viewerId, includeDeleted);
     },
 
     async updateBusinessByID(id: string, updates: UpdateBusinessInput): Promise<Business> {
@@ -58,10 +66,11 @@ export function createBusinessService(businessDAO: BusinessDAO): BusinessService
       return updatedBusiness;
     },
 
-    async deleteBusinessByID(id: string): Promise<void> {
+    async deleteBusinessByID(id: string, viewerId: string): Promise<void> {
       validateUUID(id);
+      validateUUID(viewerId);
 
-      const fetchedBusiness = await businessDAO.getBusinessByID(id, true);
+      const fetchedBusiness = await businessDAO.getBusinessByID(id, viewerId, true);
       if (!fetchedBusiness) {
         throw new NotFoundError('Could not find business to delete');
       }

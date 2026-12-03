@@ -4,14 +4,15 @@ import { locationService, requireAuth } from '@/src/composition';
 
 export async function GET(request: Request) {
   try {
-    await requireAuth(request);
+    const user = await requireAuth(request);
+    const { searchParams } = new URL(request.url);
+    const businessId = searchParams.get('business_id');
 
-    const businessId = new URL(request.url).searchParams.get('business_id');
     if (businessId) validateUUID(businessId);
 
     const locations = businessId
-      ? await locationService.getLocationsByBusinessID(businessId)
-      : await locationService.getAllLocations();
+      ? await locationService.getLocationsByBusinessID(businessId, user.id)
+      : await locationService.getAllLocations(user.id);
 
     return NextResponse.json(locations, { status: 200 });
   } catch (error) {

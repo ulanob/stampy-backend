@@ -46,10 +46,15 @@ CREATE TABLE businesses (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name TEXT NOT NULL,
     type TEXT NOT NULL CHECK (type IN ('restaurant', 'cafe', 'retail', 'other')),
+    source TEXT NOT NULL CHECK (source IN ('osm', 'user')),
+    external_id TEXT NULL,
+    owner_user_id UUID NULL REFERENCES users(id) ON DELETE CASCADE,
+    imported_at TIMESTAMP WITH TIME ZONE NULL,
     deleted BOOLEAN NOT NULL DEFAULT false,
     deleted_at TIMESTAMP WITH TIME ZONE NULL,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
-    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+    CONSTRAINT businesses_provenance_check CHECK ((source = 'user') = (owner_user_id IS NOT NULL))
 );
 
 -- LOCATIONS (one-to-many from business)
@@ -60,11 +65,21 @@ CREATE TABLE locations (
     lat DOUBLE PRECISION NOT NULL,
     lng DOUBLE PRECISION NOT NULL,
     geofence_radius DOUBLE PRECISION NOT NULL DEFAULT 150,
+    source TEXT NOT NULL CHECK (source IN ('osm', 'user')),
+    external_id TEXT NULL,
+    owner_user_id UUID NULL REFERENCES users(id) ON DELETE CASCADE,
+    imported_at TIMESTAMP WITH TIME ZONE NULL,
     deleted BOOLEAN NOT NULL DEFAULT false,
     deleted_at TIMESTAMP WITH TIME ZONE NULL,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
-    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+    CONSTRAINT locations_provenance_check CHECK ((source = 'user') = (owner_user_id IS NOT NULL))
 );
+
+CREATE UNIQUE INDEX businesses_source_external_id_idx
+  ON businesses (source, external_id) WHERE external_id IS NOT NULL;
+CREATE UNIQUE INDEX locations_source_external_id_idx
+  ON locations (source, external_id) WHERE external_id IS NOT NULL;
 
 -- STAMP CARDS (user can have many)
 CREATE TABLE stamp_cards (
