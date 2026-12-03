@@ -158,7 +158,7 @@ Design doc: `docs/locations-design.md`. Summary of what it settles:
 
 One branch per step; each is useful if the next one slips. Estimates are guesses.
 
-- [ ] `feat/location-visibility` (about 1 day)
+- [x] `feat/location-visibility` (about 1 day)
   - Add `source`, `external_id`, `owner_user_id`, `imported_at` to `businesses` and `locations`, with `CHECK ((source = 'user') = (owner_user_id IS NOT NULL))` and a unique `(source, external_id)` where `external_id` is not null.
   - Visibility filter on every business and location read.
   - `getLocationsByBusinessID` returns `[]` instead of a 404 for a business with no locations (update the tests that assert the 404).
