@@ -175,7 +175,6 @@ OSM provider tests use recorded fixtures, never the live API.
 - Business identity for chains: `brand:wikidata` versus a normalised name.
 - Import radius around the user (about 25 km as a starting point).
 - Default `nearby` search radius.
-- What to do with existing seed locations (`osm` with synthetic IDs, or `user`).
 
 ## Out of scope for v1
 
