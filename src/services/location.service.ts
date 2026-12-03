@@ -10,12 +10,16 @@ import {
 } from './helpers.service';
 
 export type LocationService = {
-  createLocation(fields: CreateLocationInput): Promise<Location>;
-  getAllLocations(includeDeleted?: boolean): Promise<Location[]>;
-  getLocationByID(id: string, includeDeleted?: boolean): Promise<Location>;
-  getLocationsByBusinessID(business_id: string, includeDeleted?: boolean): Promise<Location[]>;
+  createLocation(fields: CreateLocationInput, viewerId: string): Promise<Location>;
+  getAllLocations(viewerId: string, includeDeleted?: boolean): Promise<Location[]>;
+  getLocationByID(id: string, viewerId: string, includeDeleted?: boolean): Promise<Location>;
+  getLocationsByBusinessID(
+    business_id: string,
+    viewerId: string,
+    includeDeleted?: boolean,
+  ): Promise<Location[]>;
   updateLocationByID(id: string, updates: UpdateLocationInput): Promise<Location>;
-  deleteLocationByID(id: string): Promise<void>;
+  deleteLocationByID(id: string, viewerId: string): Promise<void>;
 };
 
 export function createLocationService(
@@ -23,27 +27,33 @@ export function createLocationService(
   businessDAO: BusinessDAO,
 ): LocationService {
   return {
-    async createLocation(fields: CreateLocationInput): Promise<Location> {
+    async createLocation(fields: CreateLocationInput, viewerId: string): Promise<Location> {
       // check required fields
       requireFields(fields, ['address', 'business_id', 'geofence_radius', 'lat', 'lng', 'source']);
 
       validateProvenance(fields);
       validateUUID(fields.business_id);
+      validateUUID(viewerId);
       validateCoordinates(fields.lat, fields.lng);
       validateRadius(fields.geofence_radius);
 
       await assertExists(
-        () => businessDAO.getBusinessByID(fields.business_id),
+        () => businessDAO.getBusinessByID(fields.business_id, viewerId),
         'Business not found',
       );
 
       return await locationDAO.createLocation(fields);
     },
 
-    async getLocationByID(id: string, includeDeleted: boolean = false): Promise<Location> {
+    async getLocationByID(
+      id: string,
+      viewerId: string,
+      includeDeleted: boolean = false,
+    ): Promise<Location> {
       validateUUID(id);
+      validateUUID(viewerId);
 
-      const fetchedLocation = await locationDAO.getLocationByID(id, includeDeleted);
+      const fetchedLocation = await locationDAO.getLocationByID(id, viewerId, includeDeleted);
 
       if (!fetchedLocation) {
         throw new NotFoundError('Could not find location');
@@ -54,14 +64,20 @@ export function createLocationService(
 
     async getLocationsByBusinessID(
       business_id: string,
+      viewerId: string,
       includeDeleted: boolean = false,
     ): Promise<Location[]> {
       validateUUID(business_id);
+      validateUUID(viewerId);
 
-      await assertExists(() => businessDAO.getBusinessByID(business_id), 'Business not found');
+      await assertExists(
+        () => businessDAO.getBusinessByID(business_id, viewerId),
+        'Business not found',
+      );
 
       const fetchedLocations = await locationDAO.getLocationsByBusinessID(
         business_id,
+        viewerId,
         includeDeleted,
       );
 
@@ -72,8 +88,10 @@ export function createLocationService(
       return fetchedLocations;
     },
 
-    async getAllLocations(includeDeleted: boolean = false): Promise<Location[]> {
-      return locationDAO.getAllLocations(includeDeleted);
+    async getAllLocations(viewerId: string, includeDeleted: boolean = false): Promise<Location[]> {
+      validateUUID(viewerId);
+
+      return locationDAO.getAllLocations(viewerId, includeDeleted);
     },
 
     async updateLocationByID(id: string, updates: UpdateLocationInput): Promise<Location> {
@@ -101,10 +119,11 @@ export function createLocationService(
       return updatedLocation;
     },
 
-    async deleteLocationByID(id: string): Promise<void> {
+    async deleteLocationByID(id: string, viewerId: string): Promise<void> {
       validateUUID(id);
+      validateUUID(viewerId);
 
-      const fetchedLocation = await locationDAO.getLocationByID(id, true);
+      const fetchedLocation = await locationDAO.getLocationByID(id, viewerId, true);
       if (!fetchedLocation) {
         throw new NotFoundError('Could not find location to delete');
       }

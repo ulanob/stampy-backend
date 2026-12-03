@@ -1,12 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createBusinessService } from '../../services/business.service';
 import type { BusinessDAO } from '../../dao';
-import { NotFoundError, ValidationError, InvalidBusinessType } from '../../utils/validators';
+import {
+  NotFoundError,
+  ValidationError,
+  InvalidBusinessType,
+  InvalidUUIDError,
+} from '../../utils/validators';
 
 describe('businessService', () => {
   let businessDAO: BusinessDAO;
 
   const validBusinessId = 'a1b2c3d4-0000-0000-0000-000000000001';
+  const viewerId = 'a1b2c3d4-0000-0000-0000-000000000005';
 
   const baseBusiness = {
     id: validBusinessId,
@@ -66,40 +72,60 @@ describe('businessService', () => {
       expect(businessDAO.createBusiness).not.toHaveBeenCalled();
     });
 
-    it('throws ValidationError when owner is missing', async () => {
+    it('throws ValidationError when a user business has no owner', async () => {
       await expect(
         service().createBusiness({ ...validCreate, source: 'user' } as any),
-      ).rejects.toThrow(ValidationError);
+      ).rejects.toThrow('user rows require owner_user_id');
       expect(businessDAO.createBusiness).not.toHaveBeenCalled();
     });
 
-    it('throws ValidationError when source is osm with owner', async () => {
+    it('throws ValidationError when an osm business has an owner', async () => {
       await expect(
-        service().createBusiness({
-          ...validCreate,
-          owner_user_id: 'a1b2c3d4-0000-0000-0000-000000000005',
-        } as any),
-      ).rejects.toThrow(ValidationError);
+        service().createBusiness({ ...validCreate, owner_user_id: viewerId } as any),
+      ).rejects.toThrow('osm rows cannot have an owner');
+      expect(businessDAO.createBusiness).not.toHaveBeenCalled();
+    });
+
+    it('throws ValidationError for an unknown source', async () => {
+      await expect(
+        service().createBusiness({ ...validCreate, source: 'banana' } as any),
+      ).rejects.toThrow('Invalid source');
       expect(businessDAO.createBusiness).not.toHaveBeenCalled();
     });
   });
 
   describe('getAllBusinesses', () => {
-    it('returns all businesses', async () => {
-      const result = await service().getAllBusinesses();
+    it('returns all businesses visible to the viewer', async () => {
+      const result = await service().getAllBusinesses(viewerId);
       expect(result).toEqual([baseBusiness]);
+      expect(businessDAO.getAllBusinesses).toHaveBeenCalledWith(viewerId, false);
+    });
+
+    it('throws InvalidUUIDError for a malformed viewerId', async () => {
+      await expect(service().getAllBusinesses('nope')).rejects.toThrow(InvalidUUIDError);
+      expect(businessDAO.getAllBusinesses).not.toHaveBeenCalled();
     });
   });
 
   describe('getBusinessByID', () => {
     it('returns the business when found', async () => {
-      const result = await service().getBusinessByID(validBusinessId);
+      const result = await service().getBusinessByID(validBusinessId, viewerId);
       expect(result).toEqual(baseBusiness);
+      expect(businessDAO.getBusinessByID).toHaveBeenCalledWith(validBusinessId, viewerId, false);
     });
 
-    it("throws NotFoundError when the business doesn't exist", async () => {
+    it("throws NotFoundError when the business doesn't exist or isn't visible", async () => {
       (businessDAO.getBusinessByID as any).mockResolvedValue(null);
-      await expect(service().getBusinessByID(validBusinessId)).rejects.toThrow(NotFoundError);
+      await expect(service().getBusinessByID(validBusinessId, viewerId)).rejects.toThrow(
+        NotFoundError,
+      );
+    });
+
+    it('throws InvalidUUIDError for a malformed viewerId', async () => {
+      await expect(service().getBusinessByID(validBusinessId, 'nope')).rejects.toThrow(
+        InvalidUUIDError,
+      );
+      expect(businessDAO.getBusinessByID).not.toHaveBeenCalled();
     });
   });
 
@@ -126,18 +152,23 @@ describe('businessService', () => {
 
   describe('deleteBusinessByID', () => {
     it('deletes an active business', async () => {
-      await service().deleteBusinessByID(validBusinessId);
+      await service().deleteBusinessByID(validBusinessId, viewerId);
+      expect(businessDAO.getBusinessByID).toHaveBeenCalledWith(validBusinessId, viewerId, true);
       expect(businessDAO.deleteBusinessByID).toHaveBeenCalledWith(validBusinessId);
     });
 
     it("throws NotFoundError when the business doesn't exist", async () => {
       (businessDAO.getBusinessByID as any).mockResolvedValue(null);
-      await expect(service().deleteBusinessByID(validBusinessId)).rejects.toThrow(NotFoundError);
+      await expect(service().deleteBusinessByID(validBusinessId, viewerId)).rejects.toThrow(
+        NotFoundError,
+      );
     });
 
     it('throws ValidationError when already deleted', async () => {
       (businessDAO.getBusinessByID as any).mockResolvedValue({ ...baseBusiness, deleted: true });
-      await expect(service().deleteBusinessByID(validBusinessId)).rejects.toThrow(ValidationError);
+      await expect(service().deleteBusinessByID(validBusinessId, viewerId)).rejects.toThrow(
+        ValidationError,
+      );
     });
   });
 });

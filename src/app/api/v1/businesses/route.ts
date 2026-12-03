@@ -4,9 +4,8 @@ import { NextResponse } from 'next/server';
 
 export async function GET(request: Request) {
   try {
-    await requireAuth(request); // 401 first
-
-    const businesses = await businessService.getAllBusinesses();
+    const user = await requireAuth(request);
+    const businesses = await businessService.getAllBusinesses(user.id);
 
     return NextResponse.json(businesses, { status: 200 });
   } catch (error) {

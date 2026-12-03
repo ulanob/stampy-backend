@@ -1,13 +1,18 @@
 import { Pool } from 'pg';
 import { Location, CreateLocationInput, UpdateLocationInput } from '@/src/models/index.model';
+import { visibleTo } from './visibility';
 
 const locationTableName = 'locations';
 
 export type LocationDAO = {
   createLocation(fields: CreateLocationInput): Promise<Location>;
-  getAllLocations(includeDeleted?: boolean): Promise<Location[]>;
-  getLocationByID(id: string, includeDeleted?: boolean): Promise<Location | null>;
-  getLocationsByBusinessID(businessId: string, includeDeleted?: boolean): Promise<Location[]>;
+  getAllLocations(viewerId: string, includeDeleted?: boolean): Promise<Location[]>;
+  getLocationByID(id: string, viewerId: string, includeDeleted?: boolean): Promise<Location | null>;
+  getLocationsByBusinessID(
+    businessId: string,
+    viewerId: string,
+    includeDeleted?: boolean,
+  ): Promise<Location[]>;
   updateLocationByID(id: string, updates: UpdateLocationInput): Promise<Location | null>;
   deleteLocationByID(id: string): Promise<void>;
 };
@@ -48,28 +53,33 @@ export function createLocationDAO(pool: Pool): LocationDAO {
       return mapDbRowToLocation(result.rows[0]);
     },
 
-    async getAllLocations(includeDeleted: boolean = false): Promise<Location[]> {
+    async getAllLocations(viewerId: string, includeDeleted: boolean = false): Promise<Location[]> {
       const sqlString = `
         SELECT ${locationColumns}
         FROM ${locationTableName}
-        ${includeDeleted ? '' : 'WHERE deleted = false'}
+        WHERE ${visibleTo(locationTableName, 1)}
+        ${includeDeleted ? '' : 'AND deleted = false'}
         ORDER BY created_at DESC;`;
 
-      const result = await pool.query(sqlString);
+      const result = await pool.query(sqlString, [viewerId]);
       const rows = result.rows;
 
       return rows.map((row) => mapDbRowToLocation(row));
     },
 
-    async getLocationByID(id: string, includeDeleted: boolean = false): Promise<Location | null> {
+    async getLocationByID(
+      id: string,
+      viewerId: string,
+      includeDeleted: boolean = false,
+    ): Promise<Location | null> {
       const sqlString = `
         SELECT ${locationColumns}
         FROM ${locationTableName}
-        WHERE id = $1
+        WHERE id = $1 AND ${visibleTo(locationTableName, 2)}
         ${includeDeleted ? '' : 'AND deleted = false'}
       `;
 
-      const result = await pool.query(sqlString, [id]);
+      const result = await pool.query(sqlString, [id, viewerId]);
       const row = result.rows[0];
       if (!row) return null;
 
@@ -78,17 +88,18 @@ export function createLocationDAO(pool: Pool): LocationDAO {
 
     async getLocationsByBusinessID(
       businessId: string,
+      viewerId: string,
       includeDeleted: boolean = false,
     ): Promise<Location[]> {
       const sqlString = `
       SELECT ${locationColumns}
       FROM ${locationTableName}
-      WHERE business_id = $1
+      WHERE business_id = $1 AND ${visibleTo(locationTableName, 2)}
       ${includeDeleted ? '' : 'AND deleted = false'}
         ORDER BY created_at DESC;
       `;
 
-      const result = await pool.query(sqlString, [businessId]);
+      const result = await pool.query(sqlString, [businessId, viewerId]);
       const rows = result.rows;
 
       return rows.map((row) => mapDbRowToLocation(row));

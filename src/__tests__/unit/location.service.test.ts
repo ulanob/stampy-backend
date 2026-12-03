@@ -9,6 +9,7 @@ describe('locationService', () => {
 
   const validLocationId = 'b1b2c3d4-0000-0000-0000-000000000001';
   const validBusinessId = 'a1b2c3d4-0000-0000-0000-000000000001';
+  const viewerId = 'a1b2c3d4-0000-0000-0000-000000000005';
 
   const baseLocation = {
     id: validLocationId,
@@ -60,130 +61,168 @@ describe('locationService', () => {
     };
 
     it('creates a location with valid fields', async () => {
-      const result = await service().createLocation(validFields);
+      const result = await service().createLocation(validFields, viewerId);
       expect(result).toEqual(baseLocation);
-      expect(businessDAO.getBusinessByID).toHaveBeenCalledWith(validBusinessId);
+      expect(businessDAO.getBusinessByID).toHaveBeenCalledWith(validBusinessId, viewerId);
       expect(locationDAO.createLocation).toHaveBeenCalled();
     });
 
     it('throws ValidationError when address is missing', async () => {
       const { address, ...rest } = validFields;
-      await expect(service().createLocation(rest as any)).rejects.toThrow(ValidationError);
+      await expect(service().createLocation(rest as any, viewerId)).rejects.toThrow(
+        ValidationError,
+      );
       expect(locationDAO.createLocation).not.toHaveBeenCalled();
     });
 
     it('throws ValidationError when business_id is missing', async () => {
       const { business_id, ...rest } = validFields;
-      await expect(service().createLocation(rest as any)).rejects.toThrow(ValidationError);
+      await expect(service().createLocation(rest as any, viewerId)).rejects.toThrow(
+        ValidationError,
+      );
       expect(locationDAO.createLocation).not.toHaveBeenCalled();
     });
 
     it('throws InvalidUUIDError when business_id is not a valid UUID', async () => {
       await expect(
-        service().createLocation({ ...validFields, business_id: 'not-a-uuid' }),
+        service().createLocation({ ...validFields, business_id: 'not-a-uuid' }, viewerId),
       ).rejects.toThrow(InvalidUUIDError);
       expect(businessDAO.getBusinessByID).not.toHaveBeenCalled();
       expect(locationDAO.createLocation).not.toHaveBeenCalled();
     });
 
-    it("throws NotFoundError when the business doesn't exist", async () => {
+    it('throws InvalidUUIDError when viewerId is not a valid UUID', async () => {
+      await expect(service().createLocation(validFields, 'nope')).rejects.toThrow(InvalidUUIDError);
+      expect(businessDAO.getBusinessByID).not.toHaveBeenCalled();
+    });
+
+    it("throws NotFoundError when the business doesn't exist or isn't visible", async () => {
       (businessDAO.getBusinessByID as any).mockResolvedValue(null);
-      await expect(service().createLocation(validFields)).rejects.toThrow(NotFoundError);
+      await expect(service().createLocation(validFields, viewerId)).rejects.toThrow(NotFoundError);
       expect(locationDAO.createLocation).not.toHaveBeenCalled();
     });
 
     it('throws ValidationError for an out-of-range lat', async () => {
-      await expect(service().createLocation({ ...validFields, lat: 200 })).rejects.toThrow(
-        ValidationError,
-      );
+      await expect(
+        service().createLocation({ ...validFields, lat: 200 }, viewerId),
+      ).rejects.toThrow(ValidationError);
       expect(locationDAO.createLocation).not.toHaveBeenCalled();
     });
 
     it('throws ValidationError for an out-of-range lng', async () => {
-      await expect(service().createLocation({ ...validFields, lng: -200 })).rejects.toThrow(
-        ValidationError,
-      );
+      await expect(
+        service().createLocation({ ...validFields, lng: -200 }, viewerId),
+      ).rejects.toThrow(ValidationError);
       expect(locationDAO.createLocation).not.toHaveBeenCalled();
     });
 
     it('throws ValidationError for a zero geofence_radius', async () => {
       await expect(
-        service().createLocation({ ...validFields, geofence_radius: 0 }),
+        service().createLocation({ ...validFields, geofence_radius: 0 }, viewerId),
       ).rejects.toThrow(ValidationError);
       expect(locationDAO.createLocation).not.toHaveBeenCalled();
     });
 
     it('throws ValidationError for a negative geofence_radius', async () => {
       await expect(
-        service().createLocation({ ...validFields, geofence_radius: -5 }),
+        service().createLocation({ ...validFields, geofence_radius: -5 }, viewerId),
       ).rejects.toThrow(ValidationError);
       expect(locationDAO.createLocation).not.toHaveBeenCalled();
     });
 
     it('accepts lat/lng of 0', async () => {
-      await service().createLocation({ ...validFields, lat: 0, lng: 0 });
+      await service().createLocation({ ...validFields, lat: 0, lng: 0 }, viewerId);
       expect(locationDAO.createLocation).toHaveBeenCalled();
     });
 
-    it('throws ValidationError when owner is missing', async () => {
+    it('throws ValidationError when a user location has no owner', async () => {
       await expect(
-        service().createLocation({ ...validFields, source: 'user' } as any),
-      ).rejects.toThrow(ValidationError);
+        service().createLocation({ ...validFields, source: 'user' } as any, viewerId),
+      ).rejects.toThrow('user rows require owner_user_id');
       expect(locationDAO.createLocation).not.toHaveBeenCalled();
     });
 
-    it('throws ValidationError when source is osm with owner', async () => {
+    it('throws ValidationError when an osm location has an owner', async () => {
       await expect(
-        service().createLocation({
-          ...validFields,
-          owner_user_id: 'a1b2c3d4-0000-0000-0000-000000000005',
-        } as any),
-      ).rejects.toThrow(ValidationError);
+        service().createLocation({ ...validFields, owner_user_id: viewerId } as any, viewerId),
+      ).rejects.toThrow('osm rows cannot have an owner');
+      expect(locationDAO.createLocation).not.toHaveBeenCalled();
+    });
+
+    it('throws ValidationError for an unknown source', async () => {
+      await expect(
+        service().createLocation({ ...validFields, source: 'banana' } as any, viewerId),
+      ).rejects.toThrow('Invalid source');
       expect(locationDAO.createLocation).not.toHaveBeenCalled();
     });
   });
 
   describe('getAllLocations', () => {
-    it('returns all locations', async () => {
-      const result = await service().getAllLocations();
+    it('returns all locations visible to the viewer', async () => {
+      const result = await service().getAllLocations(viewerId);
       expect(result).toEqual([baseLocation]);
+      expect(locationDAO.getAllLocations).toHaveBeenCalledWith(viewerId, false);
+    });
+
+    it('throws InvalidUUIDError for a malformed viewerId', async () => {
+      await expect(service().getAllLocations('nope')).rejects.toThrow(InvalidUUIDError);
+      expect(locationDAO.getAllLocations).not.toHaveBeenCalled();
     });
   });
 
   describe('getLocationByID', () => {
     it('returns the location when found', async () => {
-      const result = await service().getLocationByID(validLocationId);
+      const result = await service().getLocationByID(validLocationId, viewerId);
       expect(result).toEqual(baseLocation);
+      expect(locationDAO.getLocationByID).toHaveBeenCalledWith(validLocationId, viewerId, false);
     });
 
     it('throws InvalidUUIDError for an invalid UUID', async () => {
-      await expect(service().getLocationByID('not-a-uuid')).rejects.toThrow(InvalidUUIDError);
+      await expect(service().getLocationByID('not-a-uuid', viewerId)).rejects.toThrow(
+        InvalidUUIDError,
+      );
       expect(locationDAO.getLocationByID).not.toHaveBeenCalled();
     });
 
-    it("throws NotFoundError when the location doesn't exist", async () => {
+    it('throws InvalidUUIDError for a malformed viewerId', async () => {
+      await expect(service().getLocationByID(validLocationId, 'nope')).rejects.toThrow(
+        InvalidUUIDError,
+      );
+      expect(locationDAO.getLocationByID).not.toHaveBeenCalled();
+    });
+
+    it("throws NotFoundError when the location doesn't exist or isn't visible", async () => {
       (locationDAO.getLocationByID as any).mockResolvedValue(null);
-      await expect(service().getLocationByID(validLocationId)).rejects.toThrow(NotFoundError);
+      await expect(service().getLocationByID(validLocationId, viewerId)).rejects.toThrow(
+        NotFoundError,
+      );
     });
   });
 
   describe('getLocationsByBusinessID', () => {
     it('returns locations for an existing business', async () => {
-      const result = await service().getLocationsByBusinessID(validBusinessId);
+      const result = await service().getLocationsByBusinessID(validBusinessId, viewerId);
       expect(result).toEqual([baseLocation]);
-      expect(businessDAO.getBusinessByID).toHaveBeenCalledWith(validBusinessId);
+      expect(businessDAO.getBusinessByID).toHaveBeenCalledWith(validBusinessId, viewerId);
     });
 
     it('throws InvalidUUIDError for an invalid UUID', async () => {
-      await expect(service().getLocationsByBusinessID('not-a-uuid')).rejects.toThrow(
+      await expect(service().getLocationsByBusinessID('not-a-uuid', viewerId)).rejects.toThrow(
         InvalidUUIDError,
       );
       expect(businessDAO.getBusinessByID).not.toHaveBeenCalled();
     });
 
-    it("throws NotFoundError when the business doesn't exist", async () => {
+    it('throws InvalidUUIDError for a malformed viewerId', async () => {
+      await expect(service().getLocationsByBusinessID(validBusinessId, 'nope')).rejects.toThrow(
+        InvalidUUIDError,
+      );
+      expect(businessDAO.getBusinessByID).not.toHaveBeenCalled();
+    });
+
+    it("throws NotFoundError when the business doesn't exist or isn't visible", async () => {
       (businessDAO.getBusinessByID as any).mockResolvedValue(null);
-      await expect(service().getLocationsByBusinessID(validBusinessId)).rejects.toThrow(
+      await expect(service().getLocationsByBusinessID(validBusinessId, viewerId)).rejects.toThrow(
         NotFoundError,
       );
       expect(locationDAO.getLocationsByBusinessID).not.toHaveBeenCalled();
@@ -191,14 +230,18 @@ describe('locationService', () => {
 
     it('throws NotFoundError when the business has no locations', async () => {
       (locationDAO.getLocationsByBusinessID as any).mockResolvedValue([]);
-      await expect(service().getLocationsByBusinessID(validBusinessId)).rejects.toThrow(
+      await expect(service().getLocationsByBusinessID(validBusinessId, viewerId)).rejects.toThrow(
         NotFoundError,
       );
     });
 
-    it('passes includeDeleted through to the DAO', async () => {
-      await service().getLocationsByBusinessID(validBusinessId, true);
-      expect(locationDAO.getLocationsByBusinessID).toHaveBeenCalledWith(validBusinessId, true);
+    it('passes viewerId and includeDeleted through to the DAO', async () => {
+      await service().getLocationsByBusinessID(validBusinessId, viewerId, true);
+      expect(locationDAO.getLocationsByBusinessID).toHaveBeenCalledWith(
+        validBusinessId,
+        viewerId,
+        true,
+      );
     });
   });
 
@@ -263,18 +306,23 @@ describe('locationService', () => {
 
   describe('deleteLocationByID', () => {
     it('deletes an active location', async () => {
-      await service().deleteLocationByID(validLocationId);
+      await service().deleteLocationByID(validLocationId, viewerId);
+      expect(locationDAO.getLocationByID).toHaveBeenCalledWith(validLocationId, viewerId, true);
       expect(locationDAO.deleteLocationByID).toHaveBeenCalledWith(validLocationId);
     });
 
     it("throws NotFoundError when the location doesn't exist", async () => {
       (locationDAO.getLocationByID as any).mockResolvedValue(null);
-      await expect(service().deleteLocationByID(validLocationId)).rejects.toThrow(NotFoundError);
+      await expect(service().deleteLocationByID(validLocationId, viewerId)).rejects.toThrow(
+        NotFoundError,
+      );
     });
 
     it('throws ValidationError when already deleted', async () => {
       (locationDAO.getLocationByID as any).mockResolvedValue({ ...baseLocation, deleted: true });
-      await expect(service().deleteLocationByID(validLocationId)).rejects.toThrow(ValidationError);
+      await expect(service().deleteLocationByID(validLocationId, viewerId)).rejects.toThrow(
+        ValidationError,
+      );
     });
   });
 });

@@ -1,12 +1,13 @@
 import { Pool } from 'pg';
 import { Business, CreateBusinessInput, UpdateBusinessInput } from '../models/business.model';
+import { visibleTo } from './visibility';
 
 const businessTableName = 'businesses';
 
 export type BusinessDAO = {
   createBusiness(fields: CreateBusinessInput): Promise<Business>;
-  getAllBusinesses(includeDeleted?: boolean): Promise<Business[]>;
-  getBusinessByID(id: string, includeDeleted?: boolean): Promise<Business | null>;
+  getAllBusinesses(viewerId: string, includeDeleted?: boolean): Promise<Business[]>;
+  getBusinessByID(id: string, viewerId: string, includeDeleted?: boolean): Promise<Business | null>;
   updateBusinessByID(id: string, updates: UpdateBusinessInput): Promise<Business | null>;
   deleteBusinessByID(id: string): Promise<void>;
 };
@@ -41,30 +42,31 @@ export function createBusinessDAO(pool: Pool): BusinessDAO {
       return mapDbRowToBusiness(result.rows[0]);
     },
 
-    async getAllBusinesses(includeDeleted: boolean = false): Promise<Business[]> {
+    async getAllBusinesses(viewerId: string, includeDeleted: boolean = false): Promise<Business[]> {
       const sqlString = `
-      SELECT
-        ${businessColumns}
-      FROM ${businessTableName}
-      ${includeDeleted ? '' : 'WHERE deleted = false'}
-      ORDER BY created_at DESC;`;
+  SELECT ${businessColumns}
+  FROM ${businessTableName}
+  WHERE ${visibleTo(businessTableName, 1)}
+  ${includeDeleted ? '' : 'AND deleted = false'}
+  ORDER BY created_at DESC;`;
+      const result = await pool.query(sqlString, [viewerId]);
 
-      const result = await pool.query(sqlString);
       const rows = result.rows;
 
       return rows.map((row) => mapDbRowToBusiness(row));
     },
 
-    async getBusinessByID(id: string, includeDeleted: boolean = false): Promise<Business | null> {
+    async getBusinessByID(
+      id: string,
+      viewerId: string,
+      includeDeleted: boolean = false,
+    ): Promise<Business | null> {
       const sqlString = `
-          SELECT
-            ${businessColumns}
-          FROM ${businessTableName}
-          WHERE id = $1
-          ${includeDeleted ? '' : 'AND deleted = false'}
-          `;
-
-      const result = await pool.query(sqlString, [id]);
+  SELECT ${businessColumns}
+  FROM ${businessTableName}
+  WHERE id = $1 AND ${visibleTo(businessTableName, 2)}
+  ${includeDeleted ? '' : 'AND deleted = false'}`;
+      const result = await pool.query(sqlString, [id, viewerId]);
       const row = result.rows[0];
       if (!row) return null;
 

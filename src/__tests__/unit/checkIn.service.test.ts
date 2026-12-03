@@ -259,7 +259,7 @@ describe('checkInService.checkIn', () => {
 
       expect(result).toEqual(emptyResult);
       expect(userDAO.getUserByID).toHaveBeenCalledWith(validUserId);
-      expect(locationDAO.getLocationByID).toHaveBeenCalledWith(validLocationId);
+      expect(locationDAO.getLocationByID).toHaveBeenCalledWith(validLocationId, validUserId);
     });
 
     it('returns an empty result when the user only has cards for other businesses', async () => {

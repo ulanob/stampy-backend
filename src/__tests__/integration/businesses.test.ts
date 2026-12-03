@@ -2,6 +2,7 @@ import request from 'supertest';
 import { seed, clearAll, TEST_IDS } from '../../scripts/testSeed';
 import pool from '../../lib/db';
 import { authHeader } from '../helpers/auth';
+import { insertOtherUser, insertPrivateBusiness } from '../helpers/visibility';
 
 const BASE_URL = process.env.TEST_BASE_URL ?? 'http://localhost:3001';
 
@@ -74,4 +75,25 @@ describe('businesses', () => {
       await request(BASE_URL)[m](url).set(auth).send({ name: 'x', type: 'cafe' }).expect(405);
     },
   );
+
+  describe('visibility', () => {
+    test("another user's private business is a 404 and absent from the list", async () => {
+      const otherId = await insertOtherUser();
+      const privateId = await insertPrivateBusiness(otherId);
+
+      await request(BASE_URL).get(`/api/v1/businesses/${privateId}`).set(auth).expect(404);
+
+      const list = await request(BASE_URL).get('/api/v1/businesses').set(auth).expect(200);
+      expect(list.body.map((b: { id: string }) => b.id)).not.toContain(privateId);
+    });
+
+    test("the caller's own private business is visible", async () => {
+      const ownId = await insertPrivateBusiness(TEST_IDS.user1, 'Mine');
+
+      await request(BASE_URL).get(`/api/v1/businesses/${ownId}`).set(auth).expect(200);
+
+      const list = await request(BASE_URL).get('/api/v1/businesses').set(auth).expect(200);
+      expect(list.body.map((b: { id: string }) => b.id)).toContain(ownId);
+    });
+  });
 });

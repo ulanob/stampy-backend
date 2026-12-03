@@ -65,7 +65,7 @@ export function createCheckInService(
       const user = await userDAO.getUserByID(user_id);
       if (!user) throw new NotFoundError('User not found');
 
-      const location = await locationDAO.getLocationByID(location_id);
+      const location = await locationDAO.getLocationByID(location_id, user_id);
       if (!location) throw new NotFoundError('Location not found');
 
       const timezone = await timezoneService.correctUserTimezone(

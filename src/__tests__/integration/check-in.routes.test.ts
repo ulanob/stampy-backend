@@ -2,6 +2,7 @@ import request from 'supertest';
 import { seed, clearAll, TEST_IDS } from '../../scripts/testSeed';
 import { authHeader } from '../helpers/auth';
 import pool from '../../lib/db';
+import { insertOtherUser, insertPrivateLocation } from '../helpers/visibility';
 
 const BASE_URL = process.env.TEST_BASE_URL ?? 'http://localhost:3001';
 
@@ -68,6 +69,14 @@ describe('check-in route', () => {
 
     test('POST returns 404 for a non-existent location', async () => {
       const response = await checkIn(TEST_IDS.locationNonExistent).expect(404);
+      expect(response.body.error).toBeDefined();
+    });
+
+    test("POST returns 404 for another user's private location", async () => {
+      const otherId = await insertOtherUser();
+      const locId = await insertPrivateLocation(TEST_IDS.business1, otherId);
+
+      const response = await checkIn(locId).expect(404);
       expect(response.body.error).toBeDefined();
     });
 

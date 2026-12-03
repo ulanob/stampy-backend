@@ -56,7 +56,7 @@ export function createGiftCardService(
 
       await assertExists(() => userDAO.getUserByID(fields.user_id), 'User not found');
       await assertExists(
-        () => businessDAO.getBusinessByID(fields.business_id),
+        () => businessDAO.getBusinessByID(fields.business_id, fields.user_id),
         'Business not found',
       );
 
