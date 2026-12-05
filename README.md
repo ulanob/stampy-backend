@@ -14,21 +14,7 @@ Stampy solves this with a simple idea: track your cards in one place, and get no
 
 > 🚧 Active development - learning project
 
-**Done:**
-
-- [x] Database schema design
-- [x] CRUD API (users, businesses, locations, stamp cards, gift cards)
-- [x] Event-sourced business logic layer (stamp progression via `stamp_card_events`, gift card balance via `gift_card_events`)
-- [x] Idempotent, transactional event processing (request-id based replay safety)
-- [x] Derive gift card `current_balance` from the event log (SUM-based, no cached column)
-- [x] Derive stamp card `stamps_acquired` from the event log (same pattern; `reward_redeemed` resolved as a status-only event — see Design Decisions)
-- [x] `users.timezone` column, model, and DAO support (create + update)
-- [x] Notification eligibility pipeline (Chain of Responsibility) — eight independent checks, `evaluateEligibility` pipeline, unit tests per check
-- [x] Notification status (`pending` / `sent` / `failed` / `read`) typed in the model and enforced by a matching SQL CHECK constraint
-- [x] Notification service: fetch by id, list by user, mark as read (`POST /notifications/:id/read`)
-- [x] Check-in service and endpoint (`POST /locations/:id/check-in`): transactional, concurrency-tested, creates notifications for cards that pass eligibility
-
-**Next up, backlog, and the full plan:** see [ROADMAP.md](./ROADMAP.md).
+What's done, what's next, and the backlog: see [ROADMAP.md](./ROADMAP.md).
 
 ## Tech Stack
 
@@ -49,7 +35,6 @@ Stampy solves this with a simple idea: track your cards in one place, and get no
 
 ### Frontend (planned)
 
-- **React** - browser-based web app
 - **React Native (Expo)** - iOS and Android mobile app, from a single codebase
 
 Both deferred until the backend is complete.

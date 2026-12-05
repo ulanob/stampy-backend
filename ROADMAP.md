@@ -2,7 +2,7 @@
 
 The full picture, from the current branch through to a deployed v1. Phases are sequential; items inside a phase are roughly ordered. Anything not in the current phase goes to the Backlog, not into the branch.
 
-_Last updated: 2026-12-02_
+_Last updated: 2026-12-05_
 
 **v1 goal:** walk near a saved vendor on an Android phone and receive a push notification about the cards you have there, backed by a deployed AWS stack.
 
@@ -17,7 +17,8 @@ _Last updated: 2026-12-02_
 - `users.timezone` (column, model, DAO, validation)
 - Notification eligibility pipeline: 8 checks (Chain of Responsibility), unit tests per check
 - Notification service: get by id, list by user, `POST /notifications/:id/read`
-- Concurrency primitives in the DAOs: `claimNotification` (compare-and-swap), `FOR UPDATE` on preferences, `recordNotificationsSent`, executor support on `createNotification`; 437 tests passing
+- Concurrency primitives in the DAOs: `claimNotification` (compare-and-swap), `FOR UPDATE` on preferences, `recordNotificationsSent`, executor support on `createNotification`
+- Notification status (`pending` / `sent` / `failed` / `read`) typed in the model and enforced by a matching SQL CHECK, with a test that keeps the two in sync
 
 ---
 
@@ -98,12 +99,12 @@ Branches: `feat/auth-jwt` first, then one branch per remaining step.
 - `PATCH {}` returns a 500 on users, stamp cards and gift cards (the DAO throws a plain `Error`). Add a `ValidationError` check in each service.
 - Validate `request_id` and `location_id` formats in the event services (a non-UUID `request_id` or an unknown `location_id` currently reaches Postgres and surfaces as a 500).
 - Second Cognito test user: DELETE `/users/:userId` success path, the soft-deleted 403 test, and cross-user data isolation tests.
-- Extract the `insertOther…` test helpers (now duplicated across four integration test files) into `__tests__/helpers/`.
+- Reuse `helpers/visibility.ts` (`insertOtherUser` and friends) in the four integration test files that still define their own `insertOther…` copies.
 - `WWW-Authenticate: Bearer` header on 401 responses.
 - `getOrCreateUserByAuthId` uses a placeholder `timezone: 'UTC'` and skips `validateTimezone`.
 - `cognitoConfig` evaluates at import time. If `next build` fails on missing env vars, switch to a lazy `getCognitoConfig()`.
 - `lib/db.ts` still reads `process.env` directly (move it into config).
-- Unify `seed.ts` (dev) and `testSeed.ts` into one seed. `seed()` also swallows errors, so it exits 0 on failure.
+- Unify `seed.ts` (dev) and `testSeed.ts` into one seed.
 - No CI yet. Run `npm run check` (format, typecheck, lint, tests) before each commit.
 
 ---
@@ -152,9 +153,11 @@ Design doc: `docs/locations-design.md`. Summary of what it settles:
 
 **Scope-creep flag:** a public, user-editable location database is a product in itself. Keep the first version private-per-user.
 
+**Open questions** (also in the design doc): Overpass or Nominatim; business identity for chains (`brand:wikidata` versus a normalised name); import radius (about 25 km to start).
+
 ---
 
-## Phase 2.7: Locations build (next)
+## Phase 2.7: Locations build (in progress)
 
 One branch per step; each is useful if the next one slips. Estimates are guesses.
 
@@ -163,8 +166,9 @@ One branch per step; each is useful if the next one slips. Estimates are guesses
   - Visibility filter on every business and location read.
   - `getLocationsByBusinessID` returns `[]` instead of a 404 for a business with no locations (update the tests that assert the 404).
   - Fix both seeds: they break on the `NOT NULL` `source` column, and `seed.ts` swallows errors and exits 0, so fix that in the same branch.
-  - Extend `testSeed.ts` with the isolated cases from the design doc (uncovered business, someone else's private business, far-away location, unusable card statuses, known distances).
-- [ ] `feat/nearby-locations` (1-1.5 days): `GET /api/v1/locations/nearby?lat=&lng=&limit=`, default 20 and clamped to 100, scoped to the user's usable cards (stamp `active`/`completed`, gift `active`, not deleted). Bounding box plus haversine; check with `EXPLAIN` on load data. Add an `(lat, lng)` index.
+  - Every business and location read takes a required `viewerId`, so a missing filter is a compile error. The filter lives in one place (`visibleTo`, `src/dao/visibility.ts`). Stamp and gift card creation now 404 on a business the user can't see.
+  - Tests: visibility cases per resource (another user's private row is a 404 and absent from lists), DB constraint tests for the provenance CHECK and the unique index. The visibility and provenance tests were each proven to fail with the rule disabled.
+- [ ] `feat/nearby-locations` (1-1.5 days): `GET /api/v1/locations/nearby?lat=&lng=&limit=`, scoped to the user's usable cards. Fixed 5 km search radius (a server-side constant), `limit` default 20 and clamped to 100 (a bad `limit` is a 400), partial results returned as-is. The usable statuses come from the exported `cardStatusCheck` lists, so the rule has one source of truth, with an integration test comparing `nearby` against `cardStatusCheck` for every status. Bounding box plus haversine; check with `EXPLAIN` on load data. Add an `(lat, lng)` index.
 - [ ] `feat/add-card-with-business` (1-2 days): `new_business` on `POST /stamp-cards` and `/gift-cards`, creating a private business, its location and the card in one transaction, with a duplicate guard (same name within about 100 m returns a 409 with the existing business).
 - [ ] **OSM spike** (0.5-1 day): a throwaway `tsx` script that queries Nominatim and Overpass for a few brands near you and prints a comparison (result counts, name and tag quality, timings). Read each service's current usage policy. Pick one, then update the design doc.
 - [ ] `feat/osm-location-source` (3-4 days): the `LocationSource` interface and the chosen implementation, idempotent upsert on `(source, external_id)`, `GET /api/v1/businesses/search`, tests on recorded fixtures (never the live API).
@@ -176,7 +180,12 @@ One branch per step; each is useful if the next one slips. Estimates are guesses
 - OSM calls are server-side only, within the public usage policy (about one request per second for the whole app, descriptive `User-Agent`, no autocomplete, no bulk harvesting, results cached in our own database, base URL configurable). Show "© OpenStreetMap contributors" in the app.
 - Eligibility (cooldowns, quiet hours, caps) is still decided server-side at check-in, so the client's geofence list doesn't need to be perfect.
 
-**Open questions** (also in the design doc): Overpass or Nominatim; business identity for chains (`brand:wikidata` versus a normalised name); import radius (about 25 km to start); default `nearby` search radius.
+**Backlog (from this phase)**
+
+- Optional, clamped `radius` param on `nearby` (default 5 km), if rural coverage turns out to matter.
+- `nearby` doesn't check `businesses.deleted`, so a soft-deleted business that still has live cards would still appear.
+- Ownership checks when updating or deleting user-owned businesses and locations (arrives with step 3, since writes aren't exposed over HTTP yet).
+- A user-owned business should only hold locations owned by the same user (also step 3, with `new_business`).
 
 ---
 
@@ -228,7 +237,6 @@ Small and known, deliberately off the current branch.
 - Standardize file naming (kebab-case DAOs and models vs. camelCase services)
 - Reward field on `stamp_cards`; completion unlocks the reward but never auto-redeems it
 - Docker Compose refinements for local dev
-- README: replace the "Status & Roadmap" section with a link here; remove the React web app item
 - Allowlist create bodies in the stamp and gift card services (POST currently forwards `notification_time_sent` to the INSERT)
 - Switch Cognito's built-in email sender to SES before launch
 - Disable `ALLOW_USER_PASSWORD_AUTH` on the Cognito app client before launch

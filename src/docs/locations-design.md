@@ -1,6 +1,6 @@
 # Locations design
 
-_Status: draft for review. Phase 2.6 spike. No code yet._
+_Phase 2.6 design. Settled: the visibility model, `nearby` and `new_business`. Open until the step 4 spike: which OSM provider, and how chains are identified._
 
 ## Problem
 
@@ -25,7 +25,7 @@ The server can't curate a list of every business location, and users shouldn't h
 | `owner_user_id` | `NULL`   | the creator    |
 | Visible to      | everyone | only the owner |
 
-Visibility rule, applied on every read of businesses and locations: `owner_user_id IS NULL OR owner_user_id = <token user>`.
+Visibility rule, applied on every read of businesses and locations: `owner_user_id IS NULL OR owner_user_id = <token user>`. The rule lives in one place (`visibleTo` in `src/dao/visibility.ts`), and every business and location read takes a required `viewerId`, so a read that forgets the filter is a compile error.
 
 Sharing a private business with friends, or promoting it to shared, is out of scope for v1.
 
@@ -46,45 +46,22 @@ On both `businesses` and `locations`:
 - **location, `osm`:** the OSM element, such as `node/123456`.
 - **`user` rows:** `NULL`.
 
-Index for `nearby`: start with `(lat, lng)` on `locations` for the bounding-box prefilter. Revisit PostGIS only if this is too slow.
+Index for `nearby`: `(lat, lng)` on `locations` for the bounding-box prefilter. Revisit PostGIS only if this is too slow.
 
-Existing seed rows need a `source` after this change. Seeds can use `osm` with synthetic `external_id` values, or `user` with the test user as owner; pick whichever keeps the existing tests simplest.
+Seed rows are `osm` rows with synthetic `external_id` values, since most test data is shared by nature.
 
 ### 3. `GET /api/v1/locations/nearby?lat=&lng=&limit=`
 
 - Requires a token. Returns only locations of businesses where the user holds a usable card, closest first.
-- A usable card mirrors `cardStatusCheck`: stamp cards `active` or `completed`, gift cards `active`, and not soft-deleted.
-- `limit` defaults to 20 and is clamped server-side to a maximum of 100. The client passes its platform cap minus any geofences it uses elsewhere.
-- Bounding-box prefilter in SQL, then a haversine sort. Sketch:
-
-```sql
-SELECT l.id, l.business_id, l.lat, l.lng, l.geofence_radius,
-       6371000 * 2 * asin(sqrt(
-         power(sin(radians(l.lat - $1) / 2), 2) +
-         cos(radians($1)) * cos(radians(l.lat)) * power(sin(radians(l.lng - $2) / 2), 2)
-       )) AS distance_m
-FROM locations l
-WHERE l.deleted = false
-  AND l.lat BETWEEN $1 - $4 AND $1 + $4      -- $4, $5: box half-sizes in degrees
-  AND l.lng BETWEEN $2 - $5 AND $2 + $5
-  AND (l.owner_user_id IS NULL OR l.owner_user_id = $3)
-  AND l.business_id IN (
-    SELECT business_id FROM stamp_cards
-      WHERE user_id = $3 AND deleted = false AND status IN ('active', 'completed')
-    UNION
-    SELECT business_id FROM gift_cards
-      WHERE user_id = $3 AND deleted = false AND status = 'active'
-  )
-ORDER BY distance_m
-LIMIT $6;
-```
-
-The box half-sizes come from a search radius: `radius / 111320` degrees of latitude, and `radius / (111320 * cos(lat))` of longitude. The antimeridian and poles are ignored for now.
-
+- The usable statuses are the exported `VALID_STAMP_CARD_STATUSES` and `VALID_GIFT_CARD_STATUSES` from `cardStatusCheck` (stamp cards `active` or `completed`, gift cards `active`), passed to the query by the service. There is one source of truth, and an integration test checks `nearby` against `cardStatusCheck` for every status that exists. Soft-deleted cards and locations are excluded.
+- `limit` defaults to 20 and is clamped server-side to a maximum of 100. A missing, non-integer or non-positive `limit` is a 400. The client passes its platform cap minus any geofences it uses elsewhere.
+- Bounding-box prefilter in SQL, then a haversine sort, with the location id as a tiebreaker. See `LocationDAO.getNearbyLocations` for the query.
+- The box half-sizes come from the search radius: `radius / 111320` degrees of latitude, and `radius / (111320 * cos(lat))` of longitude. The antimeridian and poles are ignored for now.
+- Search radius is a fixed 5 km server-side constant, not a client parameter.
+- The box is a square, so locations near its corners can be slightly beyond 5 km. Results are ordered by true distance but not filtered to the circle.
+- If fewer than `limit` locations fall in the box, return what's there. The client re-fetches as it moves.
 - Eligibility (cooldowns, quiet hours, caps) is still decided server-side at check-in, so the client list doesn't need to be perfect.
 - The client decides when to re-fetch (for example after a significant location change).
-
-Open: the default search radius, and what to return when fewer than `limit` locations fall inside the box.
 
 ### 4. Adding a card for a new business
 
@@ -97,7 +74,7 @@ With `new_business`, one transaction creates a private business, its location (b
 
 Locations for user-created businesses come from the phone's GPS position, not a map picker.
 
-`getLocationsByBusinessID` currently throws a 404 when a business has no locations; with zero-location businesses valid, it should return an empty list. The location tests that assert the 404 change with it.
+`getLocationsByBusinessID` returns an empty list for a visible business with no locations. It still returns a 404 when the business doesn't exist or isn't visible to the caller.
 
 ### 5. Business search and OSM import (later phase)
 
@@ -151,16 +128,17 @@ Steps 1 to 3 are needed whatever happens with OSM, because user-created is the f
 
 ## Testing and seed data
 
-Both seed scripts break when `source` becomes `NOT NULL`, so step 1 updates them. `seed.ts` also swallows errors and exits 0 on failure (an existing backlog item); fix that in the same branch so a broken seed can't look like a success.
+Both seed scripts supply a `source` for every business and location, and fail loudly: `seed.ts` sets a non-zero exit code on error, and the test seed rethrows, so a broken seed can't look like a success.
 
-`testSeed.ts` today has two businesses and two locations about 130 m apart, both with cards for `user1`. Existing rows become `osm` rows with synthetic `external_id` values, since most test data is shared by nature. Add cases for the new rules, each isolated so one rule is tested at a time:
+`testSeed.ts` has two businesses and two locations about 130 m apart, both with cards for `user1`. The `nearby` cases are created inline by each test (the self-contained pattern the destructive tests already use), each at its own distant coordinates so rows from one test can't leak into another. Only the ordering test uses the seeded rows. Each case isolates one rule:
 
 | Case                                                                                                                          | Tests                                                                                    |
 | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | A business and location with no card for `user1`                                                                              | `nearby` excludes businesses the user has no card for                                    |
 | A second user (no Cognito identity needed) who owns a private business and location, with a card for `user1` on that business | The visibility filter alone keeps it out, since the card rule would otherwise include it |
 | A far-away location for an existing business                                                                                  | The bounding box excludes it                                                             |
-| An expired stamp card and a cancelled gift card, each on its own business                                                     | The usable-card status rule                                                              |
+| One card per stamp and gift status, compared against `cardStatusCheck`                                                        | The usable-card rule can't drift from the eligibility check                              |
+| Soft-deleted cards and locations                                                                                              | Deleted rows are excluded                                                                |
 | Locations at known distances                                                                                                  | Ordering and the clamped `limit`                                                         |
 
 `clearAll()` needs no change: it deletes users first, and `ON DELETE CASCADE` on `owner_user_id` removes the private rows with them.
@@ -174,7 +152,6 @@ OSM provider tests use recorded fixtures, never the live API.
 - Overpass or Nominatim for "all branches of a chain near here"? Working hypothesis, to be tested in the step 4 spike: Nominatim is easier for name search and returns a short ranked list, while Overpass can return every branch matching a brand tag with full tag detail but has a steeper query language and its own fair-use limits.
 - Business identity for chains: `brand:wikidata` versus a normalised name.
 - Import radius around the user (about 25 km as a starting point).
-- Default `nearby` search radius.
 
 ## Out of scope for v1
 
