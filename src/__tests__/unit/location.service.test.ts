@@ -36,6 +36,7 @@ describe('locationService', () => {
       getLocationsByBusinessID: vi.fn().mockResolvedValue([baseLocation]),
       updateLocationByID: vi.fn().mockResolvedValue(baseLocation),
       deleteLocationByID: vi.fn().mockResolvedValue(undefined),
+      getNearbyLocations: vi.fn().mockResolvedValue([]),
     } as unknown as LocationDAO;
 
     businessDAO = {
@@ -323,6 +324,77 @@ describe('locationService', () => {
       await expect(service().deleteLocationByID(validLocationId, viewerId)).rejects.toThrow(
         ValidationError,
       );
+    });
+  });
+
+  describe('getNearbyLocations', () => {
+    const validQuery = { lat: 49.2827, lng: -123.1207 };
+
+    it('passes the viewer, box, default limit and usable statuses to the DAO', async () => {
+      await service().getNearbyLocations(viewerId, validQuery);
+
+      expect(locationDAO.getNearbyLocations).toHaveBeenCalledWith(
+        viewerId,
+        expect.objectContaining({ lat: 49.2827, lng: -123.1207 }),
+        20,
+        { stampStatuses: ['active', 'completed'], giftStatuses: ['active'] },
+      );
+    });
+
+    it('derives the box from the radius and latitude', async () => {
+      await service().getNearbyLocations(viewerId, { lat: 60, lng: 10 });
+
+      const box = (locationDAO.getNearbyLocations as any).mock.calls[0][1];
+      expect(box.latDelta).toBeCloseTo(5000 / 111320, 6);
+      expect(box.lngDelta).toBeCloseTo(5000 / (111320 * 0.5), 4); // cos(60°) = 0.5
+    });
+
+    it('does not blow up the longitude delta at the poles', async () => {
+      await service().getNearbyLocations(viewerId, { lat: 90, lng: 0 });
+
+      const box = (locationDAO.getNearbyLocations as any).mock.calls[0][1];
+      expect(Number.isFinite(box.lngDelta)).toBe(true);
+    });
+
+    it('clamps limit to 100', async () => {
+      await service().getNearbyLocations(viewerId, { ...validQuery, limit: 500 });
+      expect((locationDAO.getNearbyLocations as any).mock.calls[0][2]).toBe(100);
+    });
+
+    it('uses the limit when it is within range', async () => {
+      await service().getNearbyLocations(viewerId, { ...validQuery, limit: 7 });
+      expect((locationDAO.getNearbyLocations as any).mock.calls[0][2]).toBe(7);
+    });
+
+    it.each([0, -1, 1.5, NaN])('rejects limit %s', async (limit) => {
+      await expect(
+        service().getNearbyLocations(viewerId, { ...validQuery, limit }),
+      ).rejects.toThrow(ValidationError);
+      expect(locationDAO.getNearbyLocations).not.toHaveBeenCalled();
+    });
+
+    it.each([{ lng: 1 }, { lat: 1 }, {}])('rejects a missing coordinate: %j', async (query) => {
+      await expect(service().getNearbyLocations(viewerId, query)).rejects.toThrow(ValidationError);
+      expect(locationDAO.getNearbyLocations).not.toHaveBeenCalled();
+    });
+
+    it('rejects non-numeric coordinates', async () => {
+      await expect(service().getNearbyLocations(viewerId, { lat: NaN, lng: 0 })).rejects.toThrow(
+        'lat and lng must be numbers',
+      );
+    });
+
+    it('rejects out-of-range coordinates', async () => {
+      await expect(service().getNearbyLocations(viewerId, { lat: 91, lng: 0 })).rejects.toThrow(
+        ValidationError,
+      );
+    });
+
+    it('rejects a malformed viewerId', async () => {
+      await expect(service().getNearbyLocations('nope', validQuery)).rejects.toThrow(
+        InvalidUUIDError,
+      );
+      expect(locationDAO.getNearbyLocations).not.toHaveBeenCalled();
     });
   });
 });

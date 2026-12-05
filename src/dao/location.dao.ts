@@ -1,5 +1,10 @@
 import { Pool } from 'pg';
-import { Location, CreateLocationInput, UpdateLocationInput } from '@/src/models/index.model';
+import {
+  Location,
+  CreateLocationInput,
+  UpdateLocationInput,
+  NearbyLocation,
+} from '@/src/models/index.model';
 import { visibleTo } from './visibility';
 
 const locationTableName = 'locations';
@@ -15,6 +20,18 @@ export type LocationDAO = {
   ): Promise<Location[]>;
   updateLocationByID(id: string, updates: UpdateLocationInput): Promise<Location | null>;
   deleteLocationByID(id: string): Promise<void>;
+  getNearbyLocations(
+    viewerId: string,
+    box: NearbyBox,
+    limit: number,
+    usable: UsableCardStatuses,
+  ): Promise<NearbyLocation[]>;
+};
+
+export type NearbyBox = { lat: number; lng: number; latDelta: number; lngDelta: number };
+export type UsableCardStatuses = {
+  stampStatuses: readonly string[];
+  giftStatuses: readonly string[];
 };
 
 export function createLocationDAO(pool: Pool): LocationDAO {
@@ -149,6 +166,57 @@ export function createLocationDAO(pool: Pool): LocationDAO {
       WHERE id = $1;`;
 
       await pool.query(sqlString, [id]);
+    },
+
+    async getNearbyLocations(
+      viewerId: string,
+      box: NearbyBox,
+      limit: number,
+      usable: UsableCardStatuses,
+    ): Promise<NearbyLocation[]> {
+      // Bounding box narrows candidates (index on lat/lng); haversine orders them.
+      // The box is a square, so corner locations can sit slightly beyond the radius.
+      const sqlString = `
+        SELECT l.id, l.business_id, l.lat, l.lng, l.geofence_radius,
+               6371000 * 2 * asin(sqrt(
+                 power(sin(radians(l.lat - $1::float8) / 2), 2) +
+                 cos(radians($1::float8)) * cos(radians(l.lat)) *
+                 power(sin(radians(l.lng - $2::float8) / 2), 2)
+               )) AS distance_m
+        FROM ${locationTableName} l
+        WHERE l.deleted = false
+          AND l.lat BETWEEN $1::float8 - $4::float8 AND $1::float8 + $4::float8
+          AND l.lng BETWEEN $2::float8 - $5::float8 AND $2::float8 + $5::float8
+          AND ${visibleTo('l', 3)}
+          AND l.business_id IN (
+            SELECT business_id FROM stamp_cards
+              WHERE user_id = $3 AND deleted = false AND status = ANY($7::text[])
+            UNION
+            SELECT business_id FROM gift_cards
+              WHERE user_id = $3 AND deleted = false AND status = ANY($8::text[])
+          )
+        ORDER BY distance_m, l.id
+        LIMIT $6`;
+
+      const result = await pool.query(sqlString, [
+        box.lat,
+        box.lng,
+        viewerId,
+        box.latDelta,
+        box.lngDelta,
+        limit,
+        usable.stampStatuses,
+        usable.giftStatuses,
+      ]);
+
+      return result.rows.map((row) => ({
+        id: row.id,
+        business_id: row.business_id,
+        lat: Number(row.lat),
+        lng: Number(row.lng),
+        geofence_radius: Number(row.geofence_radius),
+        distance_m: Number(row.distance_m),
+      }));
     },
   };
 }

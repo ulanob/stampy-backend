@@ -20,3 +20,8 @@ export type CreateLocationInput = Omit<
 type LocationUpdateableFields = Pick<Location, 'address' | 'lat' | 'lng' | 'geofence_radius'>;
 
 export type UpdateLocationInput = Partial<LocationUpdateableFields>;
+
+export type NearbyLocation = Pick<
+  Location,
+  'id' | 'business_id' | 'lat' | 'lng' | 'geofence_radius'
+> & { distance_m: number };
