@@ -188,4 +188,3 @@ CREATE INDEX stamp_cards_user_created_idx ON stamp_cards (user_id, created_at DE
 CREATE INDEX gift_cards_user_created_idx ON gift_cards (user_id, created_at DESC);
 CREATE INDEX notifications_user_created_idx ON notifications (user_id, created_at DESC);
 CREATE INDEX locations_business_created_idx ON locations (business_id, created_at DESC);
-CREATE INDEX locations_lat_lng_idx ON locations (lat, lng);

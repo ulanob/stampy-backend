@@ -46,7 +46,7 @@ On both `businesses` and `locations`:
 - **location, `osm`:** the OSM element, such as `node/123456`.
 - **`user` rows:** `NULL`.
 
-Index for `nearby`: `(lat, lng)` on `locations` for the bounding-box prefilter. Revisit PostGIS only if this is too slow.
+No dedicated index for `nearby`: the planner reaches locations through `locations_business_created_idx` from the user's cards. Measured at 2.6 ms with a 30,000-location chain among 100k rows. If a user with many chain cards makes it slow, try `(business_id, lat)` before PostGIS.
 
 Seed rows are `osm` rows with synthetic `external_id` values, since most test data is shared by nature.
 
