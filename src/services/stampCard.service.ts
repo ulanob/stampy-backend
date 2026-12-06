@@ -39,8 +39,6 @@ export function createStampCardService(
     async createStampCard(fields: CreateStampCardInput): Promise<StampCard> {
       // check required fields
       requireFields(fields, ['user_id', 'business_id', 'stamps_needed']);
-
-      requireFields(fields, ['user_id', 'business_id', 'stamps_needed']);
       validatePositiveInteger(fields.stamps_needed, 'stamps_needed');
 
       // validate user_id, business_id

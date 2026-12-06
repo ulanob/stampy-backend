@@ -1,11 +1,12 @@
 import { Pool } from 'pg';
 import { Business, CreateBusinessInput, UpdateBusinessInput } from '../models/business.model';
 import { visibleTo } from './visibility';
+import { Executor } from './types';
 
 const businessTableName = 'businesses';
 
 export type BusinessDAO = {
-  createBusiness(fields: CreateBusinessInput): Promise<Business>;
+  createBusiness(fields: CreateBusinessInput, executor?: Executor): Promise<Business>;
   getAllBusinesses(viewerId: string, includeDeleted?: boolean): Promise<Business[]>;
   getBusinessByID(id: string, viewerId: string, includeDeleted?: boolean): Promise<Business | null>;
   updateBusinessByID(id: string, updates: UpdateBusinessInput): Promise<Business | null>;
@@ -14,7 +15,10 @@ export type BusinessDAO = {
 
 export function createBusinessDAO(pool: Pool): BusinessDAO {
   return {
-    async createBusiness(fields: CreateBusinessInput): Promise<Business> {
+    async createBusiness(
+      fields: CreateBusinessInput,
+      executor: Executor = pool,
+    ): Promise<Business> {
       const sqlString = `
         INSERT INTO ${businessTableName}
           (
@@ -37,7 +41,7 @@ export function createBusinessDAO(pool: Pool): BusinessDAO {
         fields.imported_at,
       ];
 
-      const result = await pool.query(sqlString, inputs);
+      const result = await executor.query(sqlString, inputs);
 
       return mapDbRowToBusiness(result.rows[0]);
     },
