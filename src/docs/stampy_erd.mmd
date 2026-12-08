@@ -5,6 +5,8 @@ erDiagram
   users ||--o{ stamp_card_events : "logs"
   users ||--o{ gift_card_events : "logs"
   users ||--o{ notifications : "receives"
+  users ||--o{ businesses : "owns (private rows)"
+  users ||--o{ locations : "owns (private rows)"
   businesses ||--o{ locations : "has"
   businesses ||--o{ stamp_cards : "linked to"
   businesses ||--o{ gift_cards : "linked to"
@@ -20,7 +22,7 @@ erDiagram
     uuid id PK
     text display_name
     text email UK "nullable"
-    text auth_provider_id
+    text auth_provider_id UK "unique when not null"
     text timezone
     timestamp created_at
     timestamp updated_at
@@ -46,6 +48,10 @@ erDiagram
     uuid id PK
     text name
     text type
+    text source "osm or user"
+    text external_id "unique with source when not null"
+    uuid owner_user_id FK "null = shared, set = private; source=user iff owner set"
+    timestamp imported_at
     boolean deleted
     timestamp deleted_at
     timestamp created_at
@@ -58,6 +64,10 @@ erDiagram
     float lat
     float lng
     float geofence_radius
+    text source "osm or user"
+    text external_id "unique with source when not null"
+    uuid owner_user_id FK "null = shared, set = private; source=user iff owner set"
+    timestamp imported_at
     boolean deleted
     timestamp deleted_at
     timestamp created_at
@@ -69,7 +79,7 @@ erDiagram
     uuid business_id FK
     text nickname
     text notes
-    int stamps_needed
+    int stamps_needed "must be > 0"
     text status
     text[] notify_window_days
     time notify_window_start_time
@@ -87,9 +97,9 @@ erDiagram
     uuid stamp_card_id FK
     uuid user_id FK
     uuid location_id FK
-    uuid request_id
+    uuid request_id UK
     text type
-    int quantity
+    int quantity "> 0 for stamp_added/removed, else 0"
     timestamp created_at
   }
   gift_cards {
@@ -116,9 +126,9 @@ erDiagram
     uuid gift_card_id FK
     uuid user_id FK
     uuid location_id FK
-    uuid request_id
+    uuid request_id UK
     text type
-    numeric amount
+    numeric amount "> 0 for balance_added/redeemed, else 0"
     timestamp created_at
   }
   notifications {
