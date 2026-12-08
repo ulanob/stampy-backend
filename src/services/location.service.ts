@@ -17,11 +17,11 @@ import {
   validateProvenance,
   validateRadius,
 } from './helpers.service';
+import { toBoundingBox } from './geo';
 
 const DEFAULT_NEARBY_LIMIT = 20;
 const MAX_NEARBY_LIMIT = 100;
 const NEARBY_RADIUS_METERS = 5000;
-const METERS_PER_DEGREE_LAT = 111320;
 
 export type NearbyQuery = { lat?: number; lng?: number; limit?: number };
 
@@ -166,16 +166,15 @@ export function createLocationService(
         limit = Math.min(query.limit, MAX_NEARBY_LIMIT);
       }
 
-      // radius -> degrees; longitude degrees shrink with latitude.
-      // The floor on cos() only avoids dividing by ~0 at the poles (otherwise ignored).
-      const latDelta = NEARBY_RADIUS_METERS / METERS_PER_DEGREE_LAT;
-      const cosLat = Math.max(Math.cos((lat * Math.PI) / 180), 0.01);
-      const lngDelta = NEARBY_RADIUS_METERS / (METERS_PER_DEGREE_LAT * cosLat);
-
-      return locationDAO.getNearbyLocations(viewerId, { lat, lng, latDelta, lngDelta }, limit, {
-        stampStatuses: VALID_STAMP_CARD_STATUSES,
-        giftStatuses: VALID_GIFT_CARD_STATUSES,
-      });
+      return locationDAO.getNearbyLocations(
+        viewerId,
+        toBoundingBox(lat, lng, NEARBY_RADIUS_METERS),
+        limit,
+        {
+          stampStatuses: VALID_STAMP_CARD_STATUSES,
+          giftStatuses: VALID_GIFT_CARD_STATUSES,
+        },
+      );
     },
   };
 }

@@ -1,4 +1,5 @@
 import { NotificationWindowDays } from './shared.types';
+import { NewBusinessInput } from './new-business.model';
 
 export interface GiftCard {
   id: string;
@@ -31,7 +32,10 @@ export type CreateGiftCardInput = Omit<
   current_balance?: number;
 };
 
-export type CreateGiftCardRequestBody = CreateGiftCardInput & {
+// exactly one of business_id / new_business is required (checked in the service)
+export type CreateGiftCardRequestBody = Omit<CreateGiftCardInput, 'business_id'> & {
+  business_id?: string;
+  new_business?: NewBusinessInput;
   amount: number;
   location_id?: string | null;
   request_id: string;

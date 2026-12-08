@@ -82,3 +82,9 @@ export function validateProvenance(p: Provenance): void {
     validateUUID(p.owner_user_id);
   }
 }
+
+// trim, collapse whitespace, lower-case; must match the SQL expression in
+// businessDAO.findNearbyBusinessByName
+export function normalizeBusinessName(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLowerCase();
+}

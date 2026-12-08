@@ -4,6 +4,7 @@ import type { GiftCardDAO, UserDAO, BusinessDAO } from '../../dao';
 import type { GiftCardEventService } from '../../services/giftCardEvent.service';
 import { ConflictError, NotFoundError, ValidationError } from '../../utils/validators';
 import type { Pool, PoolClient } from 'pg';
+import type { PrivateBusinessService } from '../../services/privateBusiness.service';
 
 describe('giftCardService', () => {
   let giftCardDAO: GiftCardDAO;
@@ -12,6 +13,7 @@ describe('giftCardService', () => {
   let giftCardEventService: GiftCardEventService;
   let mockClient: Partial<PoolClient>;
   let mockPool: Partial<Pool>;
+  let privateBusinessService: PrivateBusinessService;
 
   const validUserId = 'a1b2c3d4-0000-0000-0000-000000000005';
   const validBusinessId = 'a1b2c3d4-0000-0000-0000-000000000001';
@@ -63,6 +65,10 @@ describe('giftCardService', () => {
       getAllGiftCardEventsByUserID: vi.fn(),
       getOwnedGiftCardEventByRequestID: vi.fn().mockResolvedValue(null),
     } as unknown as GiftCardEventService;
+
+    privateBusinessService = {
+      createPrivateBusinessWithLocation: vi.fn(),
+    } as unknown as PrivateBusinessService;
   });
 
   function service() {
@@ -70,6 +76,7 @@ describe('giftCardService', () => {
       giftCardDAO,
       userDAO,
       businessDAO,
+      privateBusinessService,
       giftCardEventService,
       mockPool as Pool,
     );

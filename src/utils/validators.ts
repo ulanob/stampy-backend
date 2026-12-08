@@ -67,7 +67,10 @@ export class AccountDeletedError extends AppError {
 }
 
 export class ConflictError extends AppError {
-  constructor(message = 'Conflict') {
+  constructor(
+    message = 'Conflict',
+    public details?: Record<string, unknown>,
+  ) {
     super(message, 409);
   }
 }
@@ -109,7 +112,9 @@ export function validateEmail(value: string): asserts value is string {
 
 export function handleRouteError(error: unknown, context: string): NextResponse {
   if (error instanceof AppError) {
-    return NextResponse.json({ error: error.message }, { status: error.statusCode });
+    const details = error instanceof ConflictError ? error.details : undefined;
+    // `error` goes last so details can never overwrite it
+    return NextResponse.json({ ...details, error: error.message }, { status: error.statusCode });
   }
   console.error(`${context} error:`, error);
   return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

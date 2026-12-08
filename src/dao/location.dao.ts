@@ -6,11 +6,12 @@ import {
   NearbyLocation,
 } from '@/src/models/index.model';
 import { visibleTo } from './visibility';
+import { Executor } from './types';
 
 const locationTableName = 'locations';
 
 export type LocationDAO = {
-  createLocation(fields: CreateLocationInput): Promise<Location>;
+  createLocation(fields: CreateLocationInput, executor?: Executor): Promise<Location>;
   getAllLocations(viewerId: string, includeDeleted?: boolean): Promise<Location[]>;
   getLocationByID(id: string, viewerId: string, includeDeleted?: boolean): Promise<Location | null>;
   getLocationsByBusinessID(
@@ -36,7 +37,10 @@ export type UsableCardStatuses = {
 
 export function createLocationDAO(pool: Pool): LocationDAO {
   return {
-    async createLocation(fields: CreateLocationInput): Promise<Location> {
+    async createLocation(
+      fields: CreateLocationInput,
+      executor: Executor = pool,
+    ): Promise<Location> {
       const sqlString = `
       INSERT INTO ${locationTableName}
         (
@@ -65,7 +69,7 @@ export function createLocationDAO(pool: Pool): LocationDAO {
         fields.imported_at,
       ];
 
-      const result = await pool.query(sqlString, inputs);
+      const result = await executor.query(sqlString, inputs);
 
       return mapDbRowToLocation(result.rows[0]);
     },
@@ -231,7 +235,7 @@ const locationColumns = `
   deleted,
   deleted_at,
   created_at,
-  updated_at
+  updated_at,
   source, 
   external_id, 
   owner_user_id, 

@@ -1,20 +1,34 @@
 import { Pool } from 'pg';
+import { Executor } from './types';
+import type { NearbyBox } from './location.dao';
 import { Business, CreateBusinessInput, UpdateBusinessInput } from '../models/business.model';
 import { visibleTo } from './visibility';
 
 const businessTableName = 'businesses';
 
 export type BusinessDAO = {
-  createBusiness(fields: CreateBusinessInput): Promise<Business>;
+  createBusiness(fields: CreateBusinessInput, executor?: Executor): Promise<Business>;
   getAllBusinesses(viewerId: string, includeDeleted?: boolean): Promise<Business[]>;
   getBusinessByID(id: string, viewerId: string, includeDeleted?: boolean): Promise<Business | null>;
   updateBusinessByID(id: string, updates: UpdateBusinessInput): Promise<Business | null>;
   deleteBusinessByID(id: string): Promise<void>;
+  findNearbyBusinessByName(
+    viewerId: string,
+    normalizedName: string,
+    box: NearbyBox,
+    radiusMeters: number,
+    executor?: Executor,
+  ): Promise<DuplicateBusinessMatch | null>;
 };
+
+export type DuplicateBusinessMatch = { business: Business; location_id: string };
 
 export function createBusinessDAO(pool: Pool): BusinessDAO {
   return {
-    async createBusiness(fields: CreateBusinessInput): Promise<Business> {
+    async createBusiness(
+      fields: CreateBusinessInput,
+      executor: Executor = pool,
+    ): Promise<Business> {
       const sqlString = `
         INSERT INTO ${businessTableName}
           (
@@ -37,18 +51,18 @@ export function createBusinessDAO(pool: Pool): BusinessDAO {
         fields.imported_at,
       ];
 
-      const result = await pool.query(sqlString, inputs);
+      const result = await executor.query(sqlString, inputs);
 
       return mapDbRowToBusiness(result.rows[0]);
     },
 
     async getAllBusinesses(viewerId: string, includeDeleted: boolean = false): Promise<Business[]> {
       const sqlString = `
-  SELECT ${businessColumns}
-  FROM ${businessTableName}
-  WHERE ${visibleTo(businessTableName, 1)}
-  ${includeDeleted ? '' : 'AND deleted = false'}
-  ORDER BY created_at DESC;`;
+        SELECT ${businessColumns}
+        FROM ${businessTableName}
+        WHERE ${visibleTo(businessTableName, 1)}
+        ${includeDeleted ? '' : 'AND deleted = false'}
+        ORDER BY created_at DESC;`;
       const result = await pool.query(sqlString, [viewerId]);
 
       const rows = result.rows;
@@ -62,10 +76,10 @@ export function createBusinessDAO(pool: Pool): BusinessDAO {
       includeDeleted: boolean = false,
     ): Promise<Business | null> {
       const sqlString = `
-  SELECT ${businessColumns}
-  FROM ${businessTableName}
-  WHERE id = $1 AND ${visibleTo(businessTableName, 2)}
-  ${includeDeleted ? '' : 'AND deleted = false'}`;
+        SELECT ${businessColumns}
+        FROM ${businessTableName}
+        WHERE id = $1 AND ${visibleTo(businessTableName, 2)}
+        ${includeDeleted ? '' : 'AND deleted = false'}`;
       const result = await pool.query(sqlString, [id, viewerId]);
       const row = result.rows[0];
       if (!row) return null;
@@ -117,6 +131,50 @@ export function createBusinessDAO(pool: Pool): BusinessDAO {
       WHERE id = $1;`;
 
       await pool.query(sqlString, [id]);
+    },
+
+    async findNearbyBusinessByName(
+      viewerId: string,
+      normalizedName: string,
+      box: NearbyBox,
+      radiusMeters: number,
+      executor: Executor = pool,
+    ): Promise<DuplicateBusinessMatch | null> {
+      // Bounding box narrows candidates; haversine does the exact radius check.
+      // The name expression mirrors normalizeBusinessName (ASCII-safe).
+      const sqlString = `
+        SELECT * FROM (
+          SELECT b.*, l.id AS location_id,
+                 6371000 * 2 * asin(sqrt(
+                   power(sin(radians(l.lat - $1::float8) / 2), 2) +
+                   cos(radians($1::float8)) * cos(radians(l.lat)) *
+                   power(sin(radians(l.lng - $2::float8) / 2), 2)
+                 )) AS distance_m
+          FROM ${businessTableName} b
+          JOIN locations l ON l.business_id = b.id
+          WHERE b.deleted = false AND l.deleted = false
+            AND ${visibleTo('b', 3)} AND ${visibleTo('l', 3)}
+            AND lower(regexp_replace(btrim(b.name), '[[:space:]]+', ' ', 'g')) = $6
+            AND l.lat BETWEEN $1::float8 - $4::float8 AND $1::float8 + $4::float8
+            AND l.lng BETWEEN $2::float8 - $5::float8 AND $2::float8 + $5::float8
+        ) candidates
+        WHERE distance_m <= $7::float8
+        ORDER BY distance_m, location_id
+        LIMIT 1`;
+
+      const result = await executor.query(sqlString, [
+        box.lat,
+        box.lng,
+        viewerId,
+        box.latDelta,
+        box.lngDelta,
+        normalizedName,
+        radiusMeters,
+      ]);
+      const row = result.rows[0];
+      if (!row) return null;
+
+      return { business: mapDbRowToBusiness(row), location_id: row.location_id };
     },
   };
 }
