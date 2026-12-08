@@ -2,6 +2,7 @@ import { BusinessDAO, LocationDAO } from '../dao';
 import { Executor } from '../dao/types';
 import { Business } from '../models/business.model';
 import { Location } from '../models/location.model';
+import { NewBusinessInput } from '../models/new-business.model';
 import {
   ConflictError,
   validateBusinessType,
@@ -19,15 +20,6 @@ import { toBoundingBox } from './geo';
 export const DUPLICATE_RADIUS_METERS = 100;
 // mirrors the locations.geofence_radius column default
 export const DEFAULT_GEOFENCE_RADIUS_METERS = 150;
-
-export type NewBusinessInput = {
-  name: string;
-  type: Business['type'];
-  address: string;
-  lat: number;
-  lng: number;
-  geofence_radius?: number;
-};
 
 export type PrivateBusinessService = {
   createPrivateBusinessWithLocation(

@@ -26,6 +26,7 @@ import { createCognitoTokenVerifier } from './lib/auth/token-verifier';
 import { cognitoConfig } from './lib/config';
 import { createRequireAuth } from './lib/auth/require-auth';
 import { createRequireSelf } from './lib/auth/require-self';
+import { createPrivateBusinessService } from './services/privateBusiness.service';
 
 export const stampCardDAO = createStampCardDAO(pool);
 export const stampCardEventDAO = createStampCardEventDAO(pool);
@@ -37,13 +38,20 @@ export const userDAO = createUserDAO(pool);
 export const userNotificationPreferencesDAO = createUserNotificationPreferencesDAO(pool);
 export const notificationDAO = createNotificationDAO(pool);
 
+export const privateBusinessService = createPrivateBusinessService(businessDAO, locationDAO);
 export const userService = createUserService(userDAO, userNotificationPreferencesDAO, pool);
 export const stampCardEventService = createStampCardEventService(
   stampCardEventDAO,
   stampCardDAO,
   pool,
 );
-export const stampCardService = createStampCardService(stampCardDAO, userDAO, businessDAO, pool);
+export const stampCardService = createStampCardService(
+  stampCardDAO,
+  userDAO,
+  businessDAO,
+  privateBusinessService,
+  pool,
+);
 export const giftCardEventService = createGiftCardEventService(giftCardEventDAO, giftCardDAO, pool);
 export const giftCardService = createGiftCardService(
   giftCardDAO,

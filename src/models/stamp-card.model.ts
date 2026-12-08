@@ -1,4 +1,5 @@
 import { NotificationWindowDays } from './shared.types';
+import { NewBusinessInput } from './new-business.model';
 
 export interface StampCard {
   id: string;
@@ -34,6 +35,12 @@ export type CreateStampCardInput = Omit<
   StampCard,
   'id' | 'stamps_acquired' | 'created_at' | 'updated_at' | 'deleted' | 'deleted_at'
 >;
+
+// exactly one of business_id / new_business is required (checked in the service)
+export type CreateStampCardRequestBody = Omit<CreateStampCardInput, 'business_id'> & {
+  business_id?: string;
+  new_business?: NewBusinessInput;
+};
 
 type StampCardUpdateableFields = Pick<
   StampCard,
