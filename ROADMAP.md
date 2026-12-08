@@ -169,7 +169,7 @@ One branch per step; each is useful if the next one slips. Estimates are guesses
   - Every business and location read takes a required `viewerId`, so a missing filter is a compile error. The filter lives in one place (`visibleTo`, `src/dao/visibility.ts`). Stamp and gift card creation now 404 on a business the user can't see.
   - Tests: visibility cases per resource (another user's private row is a 404 and absent from lists), DB constraint tests for the provenance CHECK and the unique index. The visibility and provenance tests were each proven to fail with the rule disabled.
 - [x] `feat/nearby-locations` (1-1.5 days): `GET /api/v1/locations/nearby?lat=&lng=&limit=`, scoped to the user's usable cards. Fixed 5 km search radius (a server-side constant), `limit` default 20 and clamped to 100 (a bad `limit` is a 400), partial results returned as-is. The usable statuses come from the exported `cardStatusCheck` lists, so the rule has one source of truth, with an integration test comparing `nearby` against `cardStatusCheck` for every status. Bounding box plus haversine; check with `EXPLAIN` on load data.
-- [ ] `feat/add-card-with-business` (1-2 days): `new_business` on `POST /stamp-cards` and `/gift-cards`, creating a private business, its location and the card in one transaction, with a duplicate guard (same name within about 100 m returns a 409 with the existing business).
+- [x] `feat/add-card-with-business` (1-2 days): `new_business` on `POST /stamp-cards` and `/gift-cards`, creating a private business, its location and the card in one transaction, with a duplicate guard (same normalized name within 100 m returns a 409 with the existing business and location id). A retried gift card `request_id` replays before the guard runs.
 - [ ] **OSM spike** (0.5-1 day): a throwaway `tsx` script that queries Nominatim and Overpass for a few brands near you and prints a comparison (result counts, name and tag quality, timings). Read each service's current usage policy. Pick one, then update the design doc.
 - [ ] `feat/osm-location-source` (3-4 days): the `LocationSource` interface and the chosen implementation, idempotent upsert on `(source, external_id)`, `GET /api/v1/businesses/search`, tests on recorded fixtures (never the live API).
 - [ ] Seed script for popular chains, built on the same import (about 0.5 day).
@@ -186,6 +186,15 @@ One branch per step; each is useful if the next one slips. Estimates are guesses
 - `nearby` doesn't check `businesses.deleted`, so a soft-deleted business that still has live cards would still appear.
 - Ownership checks when updating or deleting user-owned businesses and locations (arrives with step 3, since writes aren't exposed over HTTP yet).
 - A user-owned business should only hold locations owned by the same user (also step 3, with `new_business`).
+- Allowlist request body fields on stamp and gift card creation (`status`,
+  `notification_time_sent` and the notify fields can currently be set by the client at creation).
+- Visibility check on the gift card seed event's `location_id` (today only the FK checks it,
+  so it can reference another user's private location).
+- Ownership checks on update and delete of user-owned businesses and locations, once
+  something exposes those writes over HTTP (nothing does today).
+- Replay of a `new_business` gift card request compares name and type only, not the address.
+- Concurrent `new_business` creates by the same user can both pass the duplicate guard
+  (low impact; an advisory lock would close it).
 
 ---
 
