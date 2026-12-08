@@ -57,6 +57,7 @@ export const giftCardService = createGiftCardService(
   giftCardDAO,
   userDAO,
   businessDAO,
+  privateBusinessService,
   giftCardEventService,
   pool,
 );

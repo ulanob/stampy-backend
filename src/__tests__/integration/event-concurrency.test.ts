@@ -4,6 +4,7 @@ import {
   createBusinessDAO,
   createGiftCardDAO,
   createGiftCardEventDAO,
+  createLocationDAO,
   createStampCardDAO,
   createStampCardEventDAO,
   createUserDAO,
@@ -12,6 +13,7 @@ import { createGiftCardEventService } from '../../services/giftCardEvent.service
 import { createStampCardEventService } from '../../services/stampCardEvent.service';
 import { ValidationError } from '../../utils/validators';
 import { createGiftCardService } from '../../../src/services/giftCard.service';
+import { createPrivateBusinessService } from '../../services/privateBusiness.service';
 
 beforeAll(async () => {
   await clearAll();
@@ -23,6 +25,10 @@ afterAll(async () => {
 });
 
 const giftCardDAO = createGiftCardDAO(pool);
+const privateBusinessService = createPrivateBusinessService(
+  createBusinessDAO(pool),
+  createLocationDAO(pool),
+);
 const giftCardEventService = createGiftCardEventService(
   createGiftCardEventDAO(pool),
   giftCardDAO,
@@ -169,6 +175,7 @@ describe('gift card creation under concurrency', () => {
       giftCardDAO,
       createUserDAO(pool),
       createBusinessDAO(pool),
+      privateBusinessService,
       giftCardEventService,
       pool,
     );
