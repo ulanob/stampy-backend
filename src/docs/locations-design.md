@@ -1,6 +1,6 @@
 # Locations design
 
-_Phase 2.6 design. Settled: the visibility model, `nearby` and `new_business`. Open until the step 4 spike: which OSM provider, and how chains are identified._
+_Phase 2.6 design. Settled: the visibility model, `nearby`, `new_business` and the OSM provider (Nominatim)._
 
 ## Problem
 
@@ -42,7 +42,7 @@ On both `businesses` and `locations`:
 
 `external_id` meaning:
 
-- **business, `osm`:** a brand identifier. I believe OSM chains are commonly tagged with a `brand:wikidata` value; confirm in the spike, and fall back to a normalised brand name if it is too sparse.
+- **business, `osm`:** a brand identifier. `wikidata:Q37158` when the place has `brand:wikidata`, otherwise `osm:node/123` (a one-place business). The prefixes keep the two key types from colliding in the unique index.
 - **location, `osm`:** the OSM element, such as `node/123456`.
 - **`user` rows:** `NULL`.
 
@@ -95,7 +95,7 @@ interface LocationSource {
 }
 ```
 
-Build **one** production implementation, the winner of the spike. A second implementation behind the same interface is written only if the winner turns out to be a problem (Rule of Three).
+Build **one** production implementation: Nominatim. A second implementation behind the same interface is written only if the winner turns out to be a problem (Rule of Three).
 
 Rules for the implementation, from the public Nominatim usage policy (re-read it before building, it can change without notice):
 
@@ -115,16 +115,16 @@ Tests run against recorded fixtures, not the live API.
 
 Each step is one branch, and each is useful if the next one slips.
 
-| #   | Branch                                                                                                                                                                                                                                                                     | Estimate      |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| 1   | `feat/location-visibility`: `source`, `external_id`, `owner_user_id` and constraints; visibility filter on business and location reads; `[]` for zero locations                                                                                                            | about 1 day   |
-| 2   | `feat/nearby-locations`: the endpoint, with `EXPLAIN` checks on load data                                                                                                                                                                                                  | 1-1.5 days    |
-| 3   | `feat/add-card-with-business`: `new_business` on card creation, duplicate guard                                                                                                                                                                                            | 1-2 days      |
-| 4   | Spike: a throwaway script (`tsx`, not committed to the app) that queries both Nominatim and Overpass for a few brands near you and prints a comparison (result counts, name and tag quality, timings). Read each service's usage policy. Pick one and update this document | 0.5-1 day     |
-| 5   | `feat/osm-location-source`: provider, upsert, search endpoint, fixtures                                                                                                                                                                                                    | 3-4 days      |
-| 6   | Seed script for popular chains, built on the same import                                                                                                                                                                                                                   | about 0.5 day |
+| #   | Branch                                                                                                                                                          | Estimate    |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| 1   | `feat/location-visibility`: `source`, `external_id`, `owner_user_id` and constraints; visibility filter on business and location reads; `[]` for zero locations | about 1 day |
+| 2   | `feat/nearby-locations`: the endpoint, with `EXPLAIN` checks on load data                                                                                       | 1-1.5 days  |
+| 3   | `feat/add-card-with-business`: `new_business` on card creation, duplicate guard                                                                                 | 1-2 days    |
+| 4   | Spike (done): result in "Decision: OSM provider" below                                                                                                          | 0.5-1 day   |
+| 5   | `feat/osm-location-source`: provider, upsert, search endpoint, fixtures                                                                                         | 3-4 days    |
+| 6   | Deferred: no live chain import; see the decision below                                                                                                          | -           |
 
-Steps 1 to 3 are needed whatever happens with OSM, because user-created is the fallback. Step 6 is cheap once step 5 exists.
+Steps 1 to 3 are needed whatever happens with OSM, because user-created is the fallback. Step 6 is deferred (see the decision below).
 
 ## Testing and seed data
 
@@ -147,11 +147,19 @@ Optionally, the dev `seed.ts` can place locations around where you actually are,
 
 OSM provider tests use recorded fixtures, never the live API.
 
+## Decision: OSM provider
+
+Decided after the step 4 spike: `LocationSource` is backed by **Nominatim only**, called server-side for user-triggered name search near a point.
+
+- Spike results (Nominatim, 5 km around downtown Vancouver, 5 brands): every hit had a name and category, `brand:wikidata` was on all but one hit, and 68-100% had a street plus house number. Responses took 174 ms to 1 s. Starbucks hit the 40-result cap. The `brand` tag was never returned, so `brand:wikidata` is the usable chain key.
+- Overpass was not measured. The public instance returned 502s during the spike and then permanently blocked the dev IP (cause unconfirmed), so it is not a safe runtime dependency. The choice rests on that and on policy, not on a head-to-head comparison.
+- Chain-wide import is out of scope: Nominatim's policy forbids bulk area downloads. If a chain seed is wanted later, build it from a Geofabrik extract, not a live API.
+- A failing upstream must not be retried in a loop: on 429 or 5xx, back off and return an error to the client.
+- The interface name `searchChains` will probably become `searchPlaces`; settle it in step 5.
+
 ## Open questions
 
-- Overpass or Nominatim for "all branches of a chain near here"? Working hypothesis, to be tested in the step 4 spike: Nominatim is easier for name search and returns a short ranked list, while Overpass can return every branch matching a brand tag with full tag detail but has a steeper query language and its own fair-use limits.
-- Business identity for chains: `brand:wikidata` versus a normalised name.
-- Import radius around the user (about 25 km as a starting point).
+- Search radius for OSM name search (the spike used 5 km, the same as `nearby`).
 
 ## Out of scope for v1
 
