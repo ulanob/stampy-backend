@@ -1,8 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import {
-  createRateLimiter,
-  LocationSourceUnavailableError,
-} from '../../../services/location-source';
+import { createRateLimiter } from '../../../services/location-source';
+import { LocationSourceUnavailableError } from '../../../utils/validators';
 
 // A fake clock: `sleep` records the requested delay and does not advance time,
 // so a test moves the clock itself.

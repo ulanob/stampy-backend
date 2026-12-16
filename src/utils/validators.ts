@@ -75,6 +75,17 @@ export class ConflictError extends AppError {
   }
 }
 
+/**
+ * The place-search provider failed, timed out, refused us or sent something
+ * unexpected. Never retried in a loop: callers surface it and the client
+ * tries again later.
+ */
+export class LocationSourceUnavailableError extends AppError {
+  constructor(message = 'Location search is temporarily unavailable') {
+    super(message, 503);
+  }
+}
+
 export function validateUUID(id: string): void {
   const uuidRegex = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
   if (!uuidRegex.test(id)) {

@@ -1,9 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import {
-  createNominatimSource,
-  LocationSourceUnavailableError,
-  type RateLimiter,
-} from '../../../services/location-source';
+import { createNominatimSource, type RateLimiter } from '../../../services/location-source';
+import { LocationSourceUnavailableError } from '../../../utils/validators';
 import starbucks from '../../fixtures/nominatim/starbucks.json';
 import emptyResponse from '../../fixtures/nominatim/empty.json';
 

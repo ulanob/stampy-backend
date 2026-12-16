@@ -1,4 +1,4 @@
-import { LocationSourceUnavailableError } from './errors';
+import { LocationSourceUnavailableError } from '../../utils/validators';
 
 export interface RateLimiter {
   wait(): Promise<void>;

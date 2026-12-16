@@ -1,5 +1,5 @@
 import { toBoundingBox } from '../geo';
-import { LocationSourceUnavailableError } from './errors';
+import { LocationSourceUnavailableError } from '../../utils/validators';
 import { groupPlacesIntoBusinesses } from './grouping';
 import { NominatimConfig } from './nominatim.config';
 import { mapNominatimHits, NominatimHit } from './nominatim.mapper';
