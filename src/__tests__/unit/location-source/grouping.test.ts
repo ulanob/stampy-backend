@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   businessKey,
   groupPlacesIntoBusinesses,
+  isIndependentBusinessKey,
   type OsmPlace,
 } from '../../../services/location-source';
 
@@ -134,5 +135,19 @@ describe('groupPlacesIntoBusinesses', () => {
       lat: 49.254,
       lng: -123.115,
     });
+  });
+});
+
+describe('isIndependentBusinessKey', () => {
+  it('is true for the key of a place without a brand', () => {
+    expect(isIndependentBusinessKey(businessKey({ osm_id: 'node/1', brand_wikidata: null }))).toBe(
+      true,
+    );
+  });
+
+  it("is false for a chain's wikidata key", () => {
+    expect(
+      isIndependentBusinessKey(businessKey({ osm_id: 'node/1', brand_wikidata: 'Q37158' })),
+    ).toBe(false);
   });
 });
