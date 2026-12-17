@@ -3,6 +3,7 @@ import { Executor } from './types';
 import type { NearbyBox } from './location.dao';
 import { Business, CreateBusinessInput, UpdateBusinessInput } from '../models/business.model';
 import { visibleTo } from './visibility';
+import type { Location } from '../models/location.model';
 
 const businessTableName = 'businesses';
 
@@ -24,11 +25,22 @@ export type BusinessDAO = {
     options: { overwriteIdentity: boolean },
     executor?: Executor,
   ): Promise<Business>;
+  searchNearbyBusinessesByName(
+    viewerId: string,
+    term: string,
+    box: NearbyBox,
+    radiusMeters: number,
+    limit: number,
+    executor?: Executor,
+  ): Promise<BusinessSearchResult[]>;
 };
 
 export type DuplicateBusinessMatch = { business: Business; location_id: string };
-
 export type UpsertImportedBusinessInput = Pick<Business, 'name' | 'type'> & { external_id: string };
+export type SearchLocation = Pick<Location, 'id' | 'address' | 'lat' | 'lng'> & {
+  distance_m: number;
+};
+export type BusinessSearchResult = { business: Business; locations: SearchLocation[] };
 
 export function createBusinessDAO(pool: Pool): BusinessDAO {
   return {
@@ -214,6 +226,79 @@ export function createBusinessDAO(pool: Pool): BusinessDAO {
 
       return mapDbRowToBusiness(result.rows[0]);
     },
+    async searchNearbyBusinessesByName(
+      viewerId: string,
+      term: string,
+      box: NearbyBox,
+      radiusMeters: number,
+      limit: number,
+      executor: Executor = pool,
+    ): Promise<BusinessSearchResult[]> {
+      // Matching locations inside the radius, then the nearest `limit` businesses
+      // by their closest location, then each business with its in-radius
+      // locations (nearest first). The bounding box narrows candidates;
+      // haversine does the exact radius check. ILIKE wildcards in the term are
+      // escaped so "100%" means a literal percent sign.
+      const sqlString = `
+        WITH matches AS (
+          SELECT l.id AS location_id, l.business_id,
+                6371000 * 2 * asin(sqrt(
+                  power(sin(radians(l.lat - $1::float8) / 2), 2) +
+                  cos(radians($1::float8)) * cos(radians(l.lat)) *
+                  power(sin(radians(l.lng - $2::float8) / 2), 2)
+                )) AS distance_m
+          FROM ${businessTableName} b
+          JOIN locations l ON l.business_id = b.id
+          WHERE b.deleted = false AND l.deleted = false
+            AND ${visibleTo('b', 3)} AND ${visibleTo('l', 3)}
+            AND b.name ILIKE $6 ESCAPE '\\'
+            AND l.lat BETWEEN $1::float8 - $4::float8 AND $1::float8 + $4::float8
+            AND l.lng BETWEEN $2::float8 - $5::float8 AND $2::float8 + $5::float8
+        ), within AS (
+          SELECT * FROM matches WHERE distance_m <= $7::float8
+        ), top AS (
+          SELECT business_id, MIN(distance_m) AS nearest_m
+          FROM within
+          GROUP BY business_id
+          ORDER BY nearest_m, business_id
+          LIMIT $8::int
+        )
+        SELECT ${qualifiedBusinessColumns('b')},
+              json_agg(json_build_object(
+                'id', l.id, 'address', l.address, 'lat', l.lat, 'lng', l.lng,
+                'distance_m', w.distance_m
+              ) ORDER BY w.distance_m, l.id) AS locations
+        FROM top t
+        JOIN ${businessTableName} b ON b.id = t.business_id
+        JOIN within w ON w.business_id = b.id
+        JOIN locations l ON l.id = w.location_id
+        GROUP BY b.id, t.nearest_m
+        ORDER BY t.nearest_m, b.id`;
+
+      const pattern = `%${term.replace(/[\\%_]/g, '\\$&')}%`;
+
+      const result = await executor.query(sqlString, [
+        box.lat,
+        box.lng,
+        viewerId,
+        box.latDelta,
+        box.lngDelta,
+        pattern,
+        radiusMeters,
+        limit,
+      ]);
+
+      return result.rows.map((row) => ({
+        business: mapDbRowToBusiness(row),
+        locations: (row.locations as SearchLocation[]).map((l) => ({
+          id: l.id,
+          address: l.address,
+          lat: Number(l.lat),
+          lng: Number(l.lng),
+          distance_m: Number(l.distance_m),
+        })),
+      }));
+    },
   };
 }
 
@@ -245,4 +330,12 @@ function mapDbRowToBusiness(row: Business): Business {
     owner_user_id: row.owner_user_id ?? null,
     imported_at: row.imported_at ? new Date(row.imported_at) : null,
   };
+}
+
+// "b.id, b.name, ..." for queries where `id` and friends would be ambiguous
+function qualifiedBusinessColumns(alias: string): string {
+  return businessColumns
+    .split(',')
+    .map((column) => `${alias}.${column.trim()}`)
+    .join(', ');
 }
