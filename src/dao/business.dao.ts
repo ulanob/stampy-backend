@@ -19,9 +19,16 @@ export type BusinessDAO = {
     radiusMeters: number,
     executor?: Executor,
   ): Promise<DuplicateBusinessMatch | null>;
+  upsertImportedBusiness(
+    fields: UpsertImportedBusinessInput,
+    options: { overwriteIdentity: boolean },
+    executor?: Executor,
+  ): Promise<Business>;
 };
 
 export type DuplicateBusinessMatch = { business: Business; location_id: string };
+
+export type UpsertImportedBusinessInput = Pick<Business, 'name' | 'type'> & { external_id: string };
 
 export function createBusinessDAO(pool: Pool): BusinessDAO {
   return {
@@ -175,6 +182,37 @@ export function createBusinessDAO(pool: Pool): BusinessDAO {
       if (!row) return null;
 
       return { business: mapDbRowToBusiness(row), location_id: row.location_id };
+    },
+
+    async upsertImportedBusiness(
+      fields: UpsertImportedBusinessInput,
+      options: { overwriteIdentity: boolean },
+      executor: Executor = pool,
+    ): Promise<Business> {
+      // The conflict target repeats the unique index's WHERE clause; without it
+      // Postgres can't match the partial index. Name and type only come from the
+      // incoming row when overwriteIdentity is set. A soft-deleted row is updated
+      // like any other but its deleted flag is never touched.
+      const sqlString = `
+    INSERT INTO ${businessTableName}
+      (name, type, source, external_id, owner_user_id, imported_at)
+    VALUES ($1, $2, 'osm', $3, NULL, NOW())
+    ON CONFLICT (source, external_id) WHERE external_id IS NOT NULL
+    DO UPDATE SET
+      name = CASE WHEN $4::boolean THEN EXCLUDED.name ELSE ${businessTableName}.name END,
+      type = CASE WHEN $4::boolean THEN EXCLUDED.type ELSE ${businessTableName}.type END,
+      imported_at = NOW(),
+      updated_at = NOW()
+    RETURNING ${businessColumns}`;
+
+      const result = await executor.query(sqlString, [
+        fields.name,
+        fields.type,
+        fields.external_id,
+        options.overwriteIdentity,
+      ]);
+
+      return mapDbRowToBusiness(result.rows[0]);
     },
   };
 }

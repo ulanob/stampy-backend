@@ -66,3 +66,7 @@ export function groupPlacesIntoBusinesses(places: OsmPlace[]): ImportedBusiness[
     };
   });
 }
+
+export function isIndependentBusinessKey(key: string): boolean {
+  return key.startsWith('osm:');
+}
