@@ -11,10 +11,12 @@ export const BUSINESS_SEARCH_LIMIT = 20;
 export const SEARCH_TERM_MIN_LENGTH = 2;
 export const SEARCH_TERM_MAX_LENGTH = 100;
 
+// q, lat and lng are optional in the type because they arrive straight from a
+// query string; a missing one is reported as a ValidationError below.
 export type BusinessSearchParams = {
-  q: string;
-  lat: number;
-  lng: number;
+  q?: string;
+  lat?: number;
+  lng?: number;
   // ask OSM even when our own database already has matches
   more?: boolean;
 };
