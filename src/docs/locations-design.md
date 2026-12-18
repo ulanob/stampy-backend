@@ -87,7 +87,7 @@ The OSM side sits behind an interface (Strategy plus dependency inversion, the s
 
 ```ts
 interface LocationSource {
-  searchChains(
+  searchPlaces(
     query: string,
     near: { lat: number; lng: number },
     radiusMeters: number,
@@ -155,7 +155,7 @@ Decided after the step 4 spike: `LocationSource` is backed by **Nominatim only**
 - Overpass was not measured. The public instance returned 502s during the spike and then permanently blocked the dev IP (cause unconfirmed), so it is not a safe runtime dependency. The choice rests on that and on policy, not on a head-to-head comparison.
 - Chain-wide import is out of scope: Nominatim's policy forbids bulk area downloads. If a chain seed is wanted later, build it from a Geofabrik extract, not a live API.
 - A failing upstream must not be retried in a loop: on 429 or 5xx, back off and return an error to the client.
-- The interface name `searchChains` will probably become `searchPlaces`; settle it in step 5.
+- The interface method is `searchPlaces`.
 
 ## Open questions
 

@@ -2,7 +2,7 @@
 
 The full picture, from the current branch through to a deployed v1. Phases are sequential; items inside a phase are roughly ordered. Anything not in the current phase goes to the Backlog, not into the branch.
 
-_Last updated: 2026-12-09_
+_Last updated: 2026-12-17_
 
 **v1 goal:** walk near a saved vendor on an Android phone and receive a push notification about the cards you have there, backed by a deployed AWS stack.
 
@@ -171,7 +171,7 @@ One branch per step; each is useful if the next one slips. Estimates are guesses
 - [x] `feat/nearby-locations` (1-1.5 days): `GET /api/v1/locations/nearby?lat=&lng=&limit=`, scoped to the user's usable cards. Fixed 5 km search radius (a server-side constant), `limit` default 20 and clamped to 100 (a bad `limit` is a 400), partial results returned as-is. The usable statuses come from the exported `cardStatusCheck` lists, so the rule has one source of truth, with an integration test comparing `nearby` against `cardStatusCheck` for every status. Bounding box plus haversine; check with `EXPLAIN` on load data.
 - [x] `feat/add-card-with-business` (1-2 days): `new_business` on `POST /stamp-cards` and `/gift-cards`, creating a private business, its location and the card in one transaction, with a duplicate guard (same normalized name within 100 m returns a 409 with the existing business and location id). A retried gift card `request_id` replays before the guard runs.
 - [x] **OSM spike**: Nominatim only. Overpass was not measured (the public instance returned 502s, then blocked our IP). Recorded in `docs/locations-design.md`.
-- [ ] `feat/osm-location-source` (3-4 days): the `LocationSource` interface and the Nominatim implementation, idempotent upsert on `(source, external_id)`, `GET /api/v1/businesses/search`, tests on recorded fixtures (never the live API).
+- [x] `feat/osm-location-source` (3-4 days): the `LocationSource` interface and the Nominatim implementation, idempotent upsert on `(source, external_id)`, `GET /api/v1/businesses/search`, tests on recorded fixtures (never the live API).
 
 **Decisions to hold to**
 
@@ -193,6 +193,12 @@ One branch per step; each is useful if the next one slips. Estimates are guesses
 - Replay of a `new_business` gift card request compares name and type only, not the address.
 - Concurrent `new_business` creates by the same user can both pass the duplicate guard
   (low impact; an advisory lock would close it).
+- Route tests can't cover the OSM fallback, because the dev test server uses real composition. It is covered by business-search-flow.test.ts. Setting NOMINATIM_BASE_URL to a local stub in .env.test is the option if you ever want an HTTP-level test.
+- Per-user throttle on more=true. The 1 request per second limit is shared by everyone.
+- Imported hits whose name doesn't contain the search text (a match on an alternate name, say) are stored but not returned.
+- No cap on how many branches of one business are returned within 5 km.
+- Extract numberParam into src/utils/ when a third route needs it.
+- A place that gains brand:wikidata after import stays under its original business (from slice 3), and the prompt-users-on-rename idea.
 
 ---
 
