@@ -27,12 +27,22 @@ export type LocationDAO = {
     limit: number,
     usable: UsableCardStatuses,
   ): Promise<NearbyLocation[]>;
+  upsertImportedLocation(
+    fields: UpsertImportedLocationInput,
+    executor?: Executor,
+  ): Promise<Location>;
 };
 
 export type NearbyBox = { lat: number; lng: number; latDelta: number; lngDelta: number };
 export type UsableCardStatuses = {
   stampStatuses: readonly string[];
   giftStatuses: readonly string[];
+};
+export type UpsertImportedLocationInput = Pick<
+  Location,
+  'business_id' | 'address' | 'lat' | 'lng'
+> & {
+  external_id: string;
 };
 
 export function createLocationDAO(pool: Pool): LocationDAO {
@@ -221,6 +231,36 @@ export function createLocationDAO(pool: Pool): LocationDAO {
         geofence_radius: Number(row.geofence_radius),
         distance_m: Number(row.distance_m),
       }));
+    },
+
+    async upsertImportedLocation(
+      fields: UpsertImportedLocationInput,
+      executor: Executor = pool,
+    ): Promise<Location> {
+      // geofence_radius is left out so a new row gets the column default and an
+      // existing row keeps whatever it has; business_id is never reassigned.
+      const sqlString = `
+    INSERT INTO ${locationTableName}
+      (business_id, address, lat, lng, source, external_id, owner_user_id, imported_at)
+    VALUES ($1, $2, $3, $4, 'osm', $5, NULL, NOW())
+    ON CONFLICT (source, external_id) WHERE external_id IS NOT NULL
+    DO UPDATE SET
+      address = EXCLUDED.address,
+      lat = EXCLUDED.lat,
+      lng = EXCLUDED.lng,
+      imported_at = NOW(),
+      updated_at = NOW()
+    RETURNING ${locationColumns}`;
+
+      const result = await executor.query(sqlString, [
+        fields.business_id,
+        fields.address,
+        fields.lat,
+        fields.lng,
+        fields.external_id,
+      ]);
+
+      return mapDbRowToLocation(result.rows[0]);
     },
   };
 }

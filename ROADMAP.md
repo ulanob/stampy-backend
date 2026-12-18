@@ -2,7 +2,7 @@
 
 The full picture, from the current branch through to a deployed v1. Phases are sequential; items inside a phase are roughly ordered. Anything not in the current phase goes to the Backlog, not into the branch.
 
-_Last updated: 2026-12-05_
+_Last updated: 2026-12-17_
 
 **v1 goal:** walk near a saved vendor on an Android phone and receive a push notification about the cards you have there, backed by a deployed AWS stack.
 
@@ -153,7 +153,7 @@ Design doc: `docs/locations-design.md`. Summary of what it settles:
 
 **Scope-creep flag:** a public, user-editable location database is a product in itself. Keep the first version private-per-user.
 
-**Open questions** (also in the design doc): Overpass or Nominatim; business identity for chains (`brand:wikidata` versus a normalised name); import radius (about 25 km to start).
+**Open questions** (also in the design doc): search radius. The provider is decided (Nominatim).
 
 ---
 
@@ -170,24 +170,22 @@ One branch per step; each is useful if the next one slips. Estimates are guesses
   - Tests: visibility cases per resource (another user's private row is a 404 and absent from lists), DB constraint tests for the provenance CHECK and the unique index. The visibility and provenance tests were each proven to fail with the rule disabled.
 - [x] `feat/nearby-locations` (1-1.5 days): `GET /api/v1/locations/nearby?lat=&lng=&limit=`, scoped to the user's usable cards. Fixed 5 km search radius (a server-side constant), `limit` default 20 and clamped to 100 (a bad `limit` is a 400), partial results returned as-is. The usable statuses come from the exported `cardStatusCheck` lists, so the rule has one source of truth, with an integration test comparing `nearby` against `cardStatusCheck` for every status. Bounding box plus haversine; check with `EXPLAIN` on load data.
 - [x] `feat/add-card-with-business` (1-2 days): `new_business` on `POST /stamp-cards` and `/gift-cards`, creating a private business, its location and the card in one transaction, with a duplicate guard (same normalized name within 100 m returns a 409 with the existing business and location id). A retried gift card `request_id` replays before the guard runs.
-- [ ] **OSM spike** (0.5-1 day): a throwaway `tsx` script that queries Nominatim and Overpass for a few brands near you and prints a comparison (result counts, name and tag quality, timings). Read each service's current usage policy. Pick one, then update the design doc.
-- [ ] `feat/osm-location-source` (3-4 days): the `LocationSource` interface and the chosen implementation, idempotent upsert on `(source, external_id)`, `GET /api/v1/businesses/search`, tests on recorded fixtures (never the live API).
-- [ ] Seed script for popular chains, built on the same import (about 0.5 day).
+- [x] **OSM spike**: Nominatim only. Overpass was not measured (the public instance returned 502s, then blocked our IP). Recorded in `docs/locations-design.md`.
+- [x] `feat/osm-location-source` (3-4 days): the `LocationSource` interface and the Nominatim implementation, idempotent upsert on `(source, external_id)`, `GET /api/v1/businesses/search`, tests on recorded fixtures (never the live API).
 
 **Decisions to hold to**
 
 - One production `LocationSource` implementation; a second only if the first becomes a problem (Rule of Three).
 - OSM calls are server-side only, within the public usage policy (about one request per second for the whole app, descriptive `User-Agent`, no autocomplete, no bulk harvesting, results cached in our own database, base URL configurable). Show "© OpenStreetMap contributors" in the app.
 - Eligibility (cooldowns, quiet hours, caps) is still decided server-side at check-in, so the client's geofence list doesn't need to be perfect.
+- Overpass is not a runtime dependency (the public instance blocked us). Nominatim calls fail fast: on 429 or 5xx, back off and surface an error, never loop.
 
 **Backlog (from this phase)**
 
 - Optional, clamped `radius` param on `nearby` (default 5 km), if rural coverage turns out to matter.
 - `nearby` doesn't check `businesses.deleted`, so a soft-deleted business that still has live cards would still appear.
-- Ownership checks when updating or deleting user-owned businesses and locations (arrives with step 3, since writes aren't exposed over HTTP yet).
-- A user-owned business should only hold locations owned by the same user (also step 3, with `new_business`).
-- Allowlist request body fields on stamp and gift card creation (`status`,
-  `notification_time_sent` and the notify fields can currently be set by the client at creation).
+- A user-owned business should only hold locations owned by the same user. Holds for `new_business`;
+  `locationService.createLocation` doesn't enforce it, so add the check when location writes get an HTTP route.
 - Visibility check on the gift card seed event's `location_id` (today only the FK checks it,
   so it can reference another user's private location).
 - Ownership checks on update and delete of user-owned businesses and locations, once
@@ -195,6 +193,12 @@ One branch per step; each is useful if the next one slips. Estimates are guesses
 - Replay of a `new_business` gift card request compares name and type only, not the address.
 - Concurrent `new_business` creates by the same user can both pass the duplicate guard
   (low impact; an advisory lock would close it).
+- Route tests can't cover the OSM fallback, because the dev test server uses real composition. It is covered by business-search-flow.test.ts. Setting NOMINATIM_BASE_URL to a local stub in .env.test is the option if you ever want an HTTP-level test.
+- Per-user throttle on more=true. The 1 request per second limit is shared by everyone.
+- Imported hits whose name doesn't contain the search text (a match on an alternate name, say) are stored but not returned.
+- No cap on how many branches of one business are returned within 5 km.
+- Extract numberParam into src/utils/ when a third route needs it.
+- A place that gains brand:wikidata after import stays under its original business (from slice 3), and the prompt-users-on-rename idea.
 
 ---
 
@@ -267,6 +271,7 @@ Small and known, deliberately off the current branch.
 - Card combining, full event-sourcing for card metadata, route flattening
 - Composite foreign keys such as `(card_id, user_id)` for database-level ownership integrity (audit finding 4). Services enforce ownership today and `user_id` now comes from the token. Revisit if ownership bugs appear or more write paths are added.
 - Full integer-cents migration for money (audit finding 5). Postgres `SUM` over `NUMERIC(10,2)` is exact; the remaining float risk is the JS balance comparison, handled in cents inside `fix/event-locking`. Revisit if money arithmetic spreads beyond that check.
+- Seed script for popular chains: Nominatim forbids bulk import. Revisit with a Geofabrik extract if wanted.
 
 ---
 

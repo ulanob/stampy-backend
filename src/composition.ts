@@ -27,6 +27,13 @@ import { cognitoConfig } from './lib/config';
 import { createRequireAuth } from './lib/auth/require-auth';
 import { createRequireSelf } from './lib/auth/require-self';
 import { createPrivateBusinessService } from './services/privateBusiness.service';
+import { createOsmImportService } from './services/osmImport.service';
+import { createBusinessSearchService } from './services/businessSearch.service';
+import {
+  createNominatimSource,
+  getNominatimConfig,
+  type LocationSource,
+} from './services/location-source';
 
 export const stampCardDAO = createStampCardDAO(pool);
 export const stampCardEventDAO = createStampCardEventDAO(pool);
@@ -39,6 +46,22 @@ export const userNotificationPreferencesDAO = createUserNotificationPreferencesD
 export const notificationDAO = createNotificationDAO(pool);
 
 export const privateBusinessService = createPrivateBusinessService(businessDAO, locationDAO);
+// Built on the first search, so importing composition never needs NOMINATIM_CONTACT.
+// One instance, so the rate limiter is shared by every request in this process.
+let nominatimSource: LocationSource | undefined;
+const locationSource: LocationSource = {
+  async searchPlaces(query, near, radiusMeters) {
+    nominatimSource ??= createNominatimSource(getNominatimConfig());
+    return nominatimSource.searchPlaces(query, near, radiusMeters);
+  },
+};
+
+export const osmImportService = createOsmImportService(businessDAO, locationDAO, pool);
+export const businessSearchService = createBusinessSearchService(
+  businessDAO,
+  osmImportService,
+  locationSource,
+);
 export const userService = createUserService(userDAO, userNotificationPreferencesDAO, pool);
 export const stampCardEventService = createStampCardEventService(
   stampCardEventDAO,
