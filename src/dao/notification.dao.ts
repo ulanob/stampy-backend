@@ -4,6 +4,7 @@ import {
   CreateNotificationInput,
   UpdateNotificationInput,
   NotificationStatus,
+  allowedSources,
 } from '@/src/models/index.model';
 import { Executor } from './types';
 
@@ -17,9 +18,33 @@ export type NotificationDAO = {
     id: string,
     updates: UpdateNotificationInput,
   ): Promise<Notification | null>;
+  // Status moves are guarded in SQL against NOTIFICATION_TRANSITIONS.
+  // null = not found, or not in a state that may move there.
+  markNotificationSent(id: string): Promise<Notification | null>; // also sets sent_at
+  markNotificationFailed(id: string): Promise<Notification | null>;
+  markNotificationRead(id: string): Promise<Notification | null>;
 };
 
 export function createNotificationDAO(pool: Pool): NotificationDAO {
+  // The WHERE clause is the guard: check and write are one atomic statement,
+  // so two racing callers can't both apply the same move.
+  async function transition(
+    id: string,
+    to: NotificationStatus,
+    setSentAt = false,
+  ): Promise<Notification | null> {
+    const sqlString = `
+      UPDATE ${notificationTableName}
+      SET status = $1,
+          ${setSentAt ? 'sent_at = NOW(),' : ''}
+          updated_at = NOW()
+      WHERE id = $2 AND status = ANY($3::text[])
+      RETURNING ${notificationColumns}`;
+
+    const result = await pool.query(sqlString, [to, id, allowedSources(to)]);
+    const row = result.rows[0];
+    return row ? mapDbRowToNotification(row) : null;
+  }
   return {
     async createNotification(
       fields: CreateNotificationInput,
@@ -117,6 +142,10 @@ export function createNotificationDAO(pool: Pool): NotificationDAO {
 
       return mapDbRowToNotification(row);
     },
+
+    markNotificationSent: (id: string) => transition(id, 'sent', true),
+    markNotificationFailed: (id: string) => transition(id, 'failed'),
+    markNotificationRead: (id: string) => transition(id, 'read'),
   };
 }
 
