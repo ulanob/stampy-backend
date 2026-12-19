@@ -7,6 +7,7 @@ DROP TABLE IF EXISTS locations;
 DROP TABLE IF EXISTS businesses;
 DROP TABLE IF EXISTS user_notification_preferences;
 DROP TABLE IF EXISTS users;
+DROP TABLE IF EXISTS device_tokens;
 
 -- USERS
 CREATE TABLE users (
@@ -37,6 +38,16 @@ CREATE TABLE user_notification_preferences (
     daily_notification_cap INT NOT NULL DEFAULT 3,
     daily_notification_counter INT NOT NULL DEFAULT 0,
     last_notified_date TIMESTAMP WITH TIME ZONE NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
+);
+
+-- DEVICE TOKENS (push delivery targets: one row per physical device token)
+CREATE TABLE device_tokens (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    platform TEXT NOT NULL CHECK (platform IN ('ios', 'android')),
+    token TEXT NOT NULL UNIQUE,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
 );
