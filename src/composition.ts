@@ -9,6 +9,7 @@ import {
   createUserNotificationPreferencesDAO,
   createNotificationDAO,
   createGiftCardEventDAO,
+  createDeviceTokenDAO,
 } from './dao';
 import { createUserService } from './services/user.service';
 import { createStampCardEventService } from './services/stampCardEvent.service';
@@ -34,6 +35,7 @@ import {
   getNominatimConfig,
   type LocationSource,
 } from './services/location-source';
+import { createDeviceTokenService } from './services/deviceToken.service';
 
 export const stampCardDAO = createStampCardDAO(pool);
 export const stampCardEventDAO = createStampCardEventDAO(pool);
@@ -44,6 +46,7 @@ export const giftCardEventDAO = createGiftCardEventDAO(pool);
 export const userDAO = createUserDAO(pool);
 export const userNotificationPreferencesDAO = createUserNotificationPreferencesDAO(pool);
 export const notificationDAO = createNotificationDAO(pool);
+export const deviceTokenDAO = createDeviceTokenDAO(pool);
 
 export const privateBusinessService = createPrivateBusinessService(businessDAO, locationDAO);
 // Built on the first search, so importing composition never needs NOMINATIM_CONTACT.
@@ -91,6 +94,7 @@ export const userNotificationPreferencesService = createUserNotificationPreferen
   pool,
 );
 export const notificationService = createNotificationService(notificationDAO, userDAO);
+export const deviceTokenService = createDeviceTokenService(deviceTokenDAO);
 export const timezoneService = createTimezoneService(userDAO, resolveTimezones);
 export const checkInService = createCheckInService(
   locationDAO,
