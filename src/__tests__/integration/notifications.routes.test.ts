@@ -1,7 +1,6 @@
 import request from 'supertest';
 import { seed, clearAll, TEST_IDS } from '../../scripts/testSeed';
 import pool from '../../lib/db';
-import { createNotificationDAO } from '../../dao';
 import { NOTIFICATION_STATUSES } from '../../models/notification.model';
 import { authHeader } from '../helpers/auth';
 
@@ -129,16 +128,15 @@ describe('notifications routes', () => {
 
 // Drift guard: exercises the real CHECK constraint for every value in the
 // TS const. If a status is added to NOTIFICATION_STATUSES but not to
-// init.sql (or vice versa), this fails. Goes through the DAO since no
-// HTTP route accepts arbitrary statuses anymore.
+// init.sql (or vice versa), this fails. Uses raw SQL because neither an HTTP
+// route nor a DAO method accepts an arbitrary status anymore.
 describe('notification status: TS enum <-> SQL CHECK constraint', () => {
-  const notificationDAO = createNotificationDAO(pool);
-
-  test.each(NOTIFICATION_STATUSES)('DAO accepts status %s', async (status) => {
-    const updated = await notificationDAO.updateNotificationByID(TEST_IDS.notification2, {
-      status,
-    });
-    expect(updated?.status).toBe(status);
+  test.each(NOTIFICATION_STATUSES)('database accepts status %s', async (status) => {
+    const { rows } = await pool.query(
+      'UPDATE notifications SET status = $1 WHERE id = $2 RETURNING status',
+      [status, TEST_IDS.notification2],
+    );
+    expect(rows[0].status).toBe(status);
   });
 
   test('database rejects a status outside the enum', async () => {

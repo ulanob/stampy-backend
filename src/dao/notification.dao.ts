@@ -2,7 +2,6 @@ import { Pool } from 'pg';
 import {
   Notification,
   CreateNotificationInput,
-  UpdateNotificationInput,
   NotificationStatus,
   allowedSources,
 } from '@/src/models/index.model';
@@ -14,10 +13,6 @@ export type NotificationDAO = {
   createNotification(fields: CreateNotificationInput, executor: Executor): Promise<Notification>;
   getNotificationByID(id: string): Promise<Notification | null>;
   getAllNotificationsByUserID(user_id: string): Promise<Notification[]>;
-  updateNotificationByID(
-    id: string,
-    updates: UpdateNotificationInput,
-  ): Promise<Notification | null>;
   // Status moves are guarded in SQL against NOTIFICATION_TRANSITIONS.
   // null = not found, or not in a state that may move there.
   markNotificationSent(id: string): Promise<Notification | null>; // also sets sent_at
@@ -105,42 +100,6 @@ export function createNotificationDAO(pool: Pool): NotificationDAO {
       const result = await pool.query(sqlString, [user_id]);
 
       return result.rows.map((row) => mapDbRowToNotification(row));
-    },
-
-    // could be updated as UpdateNotificationInput should only update status
-    async updateNotificationByID(id: string, updates: UpdateNotificationInput) {
-      const setArgs: string[] = [];
-      const values: (string | number | NotificationStatus | boolean | Date | null)[] = [];
-
-      let i = 1;
-
-      // Safe: keys are derived from typed UpdateNotificationInput, not raw user input
-      for (const [key, value] of Object.entries(updates)) {
-        if (value !== undefined) {
-          setArgs.push(`${key} = $${i}`);
-          values.push(value);
-          i++;
-        }
-      }
-
-      if (setArgs.length === 0) {
-        throw new Error('No fields to update');
-      }
-
-      const sqlString = `
-      UPDATE ${notificationTableName}
-      SET ${setArgs.join(', ')},
-      updated_at = NOW()
-      WHERE id = $${i}
-      RETURNING *;
-    `;
-      values.push(id);
-
-      const result = await pool.query(sqlString, values);
-      const row = result.rows[0];
-      if (!row) return null;
-
-      return mapDbRowToNotification(row);
     },
 
     markNotificationSent: (id: string) => transition(id, 'sent', true),

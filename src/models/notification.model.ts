@@ -35,7 +35,3 @@ export type CreateNotificationInput = Omit<
   Notification,
   'id' | 'status' | 'sent_at' | 'created_at' | 'updated_at'
 >;
-
-type NotificationUpdateableFields = Pick<Notification, 'status'>;
-
-export type UpdateNotificationInput = Partial<NotificationUpdateableFields>;
