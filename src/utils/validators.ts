@@ -1,6 +1,7 @@
 import { VALID_TYPES, BusinessType } from '../models/business.model';
 import { NextResponse } from 'next/server';
 import { NOTIFICATION_STATUSES, NotificationStatus } from '../models/notification.model';
+import { DEVICE_PLATFORMS, DevicePlatform } from '../models/device-token.model';
 
 export class AppError extends Error {
   constructor(
@@ -110,6 +111,12 @@ export function validateTimezone(value: string): asserts value is string {
 export function validateNotificationStatus(value: string): asserts value is NotificationStatus {
   if (!NOTIFICATION_STATUSES.includes(value as NotificationStatus)) {
     throw new ValidationError('Invalid notification status');
+  }
+}
+
+export function validateDevicePlatform(value: string): asserts value is DevicePlatform {
+  if (!DEVICE_PLATFORMS.includes(value as DevicePlatform)) {
+    throw new ValidationError('Invalid device platform');
   }
 }
 

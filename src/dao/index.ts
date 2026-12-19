@@ -7,3 +7,4 @@ export * from './stamp-card-event.dao';
 export * from './location.dao';
 export * from './notification.dao';
 export * from './user-notification-preferences.dao';
+export * from './device-token.dao';
