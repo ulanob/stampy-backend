@@ -41,16 +41,19 @@ export function createNotificationService(
     },
 
     async markNotificationAsRead(id: string, user_id: string): Promise<Notification> {
-      // TODO: only allow sent -> read once the pipeline sets 'sent'
-      await loadOwnedNotification(id, user_id);
+      const notification = await loadOwnedNotification(id, user_id);
 
-      const updated = await notificationDAO.updateNotificationByID(id, { status: 'read' });
+      // Idempotent: reading twice is fine
+      if (notification.status === 'read') return notification;
 
-      if (!updated) {
-        throw new NotFoundError('Could not find notification');
-      }
+      const updated = await notificationDAO.markNotificationRead(id);
+      if (updated) return updated;
 
-      return updated;
+      // Nothing updated: a concurrent read beat us to it (fine) or the row is gone
+      const current = await notificationDAO.getNotificationByID(id);
+      if (current?.status === 'read') return current;
+
+      throw new NotFoundError('Could not find notification');
     },
   };
 }

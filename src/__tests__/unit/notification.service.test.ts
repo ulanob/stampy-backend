@@ -29,7 +29,7 @@ describe('notificationService', () => {
       createNotification: vi.fn(),
       getNotificationByID: vi.fn().mockResolvedValue(baseNotification),
       getAllNotificationsByUserID: vi.fn().mockResolvedValue([baseNotification]),
-      updateNotificationByID: vi.fn().mockResolvedValue({ ...baseNotification, status: 'read' }),
+      markNotificationRead: vi.fn(),
     } as unknown as NotificationDAO;
 
     userDAO = {
@@ -91,36 +91,78 @@ describe('notificationService', () => {
   });
 
   describe('markNotificationAsRead', () => {
-    it('sets status to read and returns the updated notification', async () => {
-      const result = await service().markNotificationAsRead(validNotificationId, validUserId);
+    const ownerId = 'a1b2c3d4-0000-0000-0000-000000000005';
+    const notificationId = 'a1b2c3d4-0000-0000-0000-000000000011';
+    const pending = {
+      id: notificationId,
+      user_id: ownerId,
+      status: 'pending' as const,
+    };
+    const read = { ...pending, status: 'read' as const };
+
+    function setup(overrides: Partial<Record<keyof NotificationDAO, unknown>> = {}) {
+      const dao = {
+        getNotificationByID: vi.fn().mockResolvedValue(pending),
+        markNotificationRead: vi.fn().mockResolvedValue(read),
+        ...overrides,
+      } as unknown as NotificationDAO;
+      return { dao, service: createNotificationService(dao, {} as UserDAO) };
+    }
+
+    it('marks the notification read through the guarded DAO transition', async () => {
+      const { dao, service } = setup();
+
+      const result = await service.markNotificationAsRead(notificationId, ownerId);
 
       expect(result.status).toBe('read');
-      // the status is hardcoded in the service, never taken from the caller
-      expect(notificationDAO.updateNotificationByID).toHaveBeenCalledWith(validNotificationId, {
-        status: 'read',
-      });
+      expect(dao.markNotificationRead).toHaveBeenCalledWith(notificationId);
     });
 
-    it('throws InvalidUUIDError for a malformed id, before any DB read', async () => {
-      await expect(service().markNotificationAsRead('not-a-uuid', validUserId)).rejects.toThrow(
+    it('returns an already-read notification without touching the DAO again', async () => {
+      const { dao, service } = setup({ getNotificationByID: vi.fn().mockResolvedValue(read) });
+
+      const result = await service.markNotificationAsRead(notificationId, ownerId);
+
+      expect(result).toEqual(read);
+      expect(dao.markNotificationRead).not.toHaveBeenCalled();
+    });
+
+    it('returns the row when a concurrent read won the race', async () => {
+      const { service } = setup({
+        getNotificationByID: vi.fn().mockResolvedValueOnce(pending).mockResolvedValueOnce(read),
+        markNotificationRead: vi.fn().mockResolvedValue(null),
+      });
+
+      await expect(service.markNotificationAsRead(notificationId, ownerId)).resolves.toEqual(read);
+    });
+
+    it('throws NotFoundError when the update matched nothing and the row is gone', async () => {
+      const { service } = setup({
+        getNotificationByID: vi.fn().mockResolvedValueOnce(pending).mockResolvedValueOnce(null),
+        markNotificationRead: vi.fn().mockResolvedValue(null),
+      });
+
+      await expect(service.markNotificationAsRead(notificationId, ownerId)).rejects.toThrow(
+        NotFoundError,
+      );
+    });
+
+    it("throws NotFoundError for someone else's notification, without updating", async () => {
+      const { dao, service } = setup();
+
+      await expect(
+        service.markNotificationAsRead(notificationId, 'a1b2c3d4-0000-0000-0000-000000000099'),
+      ).rejects.toThrow(NotFoundError);
+      expect(dao.markNotificationRead).not.toHaveBeenCalled();
+    });
+
+    it('throws InvalidUUIDError for a malformed id', async () => {
+      const { dao, service } = setup();
+
+      await expect(service.markNotificationAsRead('not-a-uuid', ownerId)).rejects.toThrow(
         InvalidUUIDError,
       );
-      expect(notificationDAO.getNotificationByID).not.toHaveBeenCalled();
-      expect(notificationDAO.updateNotificationByID).not.toHaveBeenCalled();
-    });
-
-    it("throws NotFoundError when the notification doesn't exist", async () => {
-      (notificationDAO.getNotificationByID as any).mockResolvedValue(null);
-      await expect(
-        service().markNotificationAsRead(validNotificationId, validUserId),
-      ).rejects.toThrow(NotFoundError);
-    });
-
-    it('throws NotFoundError when the notification vanishes between the check and the update', async () => {
-      (notificationDAO.updateNotificationByID as any).mockResolvedValue(null);
-      await expect(
-        service().markNotificationAsRead(validNotificationId, validUserId),
-      ).rejects.toThrow(NotFoundError);
+      expect(dao.getNotificationByID).not.toHaveBeenCalled();
     });
   });
 
@@ -147,7 +189,7 @@ describe('notificationService', () => {
       await expect(
         service().markNotificationAsRead(validNotificationId, otherUserId),
       ).rejects.toThrow(NotFoundError);
-      expect(notificationDAO.updateNotificationByID).not.toHaveBeenCalled();
+      expect(notificationDAO.markNotificationRead).not.toHaveBeenCalled();
     });
   });
 });
