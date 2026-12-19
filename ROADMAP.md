@@ -205,7 +205,7 @@ One branch per step; each is useful if the next one slips. Estimates are guesses
 ## Phase 3: Push delivery (backend)
 
 - [ ] `PushSender` interface with a fake implementation for tests
-- [ ] `device_tokens` table and registration endpoint
+- [x] `device_tokens` table and registration endpoint
 - [ ] Status transitions: `pending` to `sent` or `failed`, set server-side
 - [ ] Decide who sets `sent_at`
 - [ ] Transition guards, including only allowing `sent` to `read`
