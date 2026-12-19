@@ -3,7 +3,7 @@ import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig(({ mode }) => ({
-    // mirrors tsconfig "paths": { "@/*": ["./*"] }
+  // mirrors tsconfig "paths": { "@/*": ["./*"] }
   resolve: {
     alias: [{ find: /^@\//, replacement: fileURLToPath(new URL('./', import.meta.url)) }],
   },
