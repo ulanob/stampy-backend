@@ -39,6 +39,23 @@ describe('device tokens (real SQL)', () => {
     );
   });
 
+  test("lists only the user's own tokens", async () => {
+    const otherUserId = await createOtherUser();
+    const mine = await service.registerDeviceToken(TEST_IDS.user1, {
+      platform: 'ios',
+      token: `tok-${crypto.randomUUID()}`,
+    });
+    await service.registerDeviceToken(otherUserId, {
+      platform: 'ios',
+      token: `tok-${crypto.randomUUID()}`,
+    });
+
+    const list = await deviceTokenDAO.getDeviceTokensByUserID(TEST_IDS.user1);
+
+    expect(list.map((t) => t.id)).toContain(mine.id);
+    expect(list.every((t) => t.user_id === TEST_IDS.user1)).toBe(true);
+  });
+
   test('registering the same token twice is idempotent: same row, no duplicate', async () => {
     const token = `tok-${crypto.randomUUID()}`;
 
