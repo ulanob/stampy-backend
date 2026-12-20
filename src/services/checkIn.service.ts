@@ -57,18 +57,81 @@ export function createCheckInService(
       ? stampCardDAO.claimNotification(id, notification_time_sent, now, client)
       : giftCardDAO.claimNotification(id, notification_time_sent, now, client);
   }
+  function releaseClaim(
+    notifiable: NotifiableCard,
+    claimedAt: Date,
+    client: PoolClient,
+  ): Promise<boolean> {
+    // The card was read before we claimed it, so its value then is what goes back
+    const { id, notification_time_sent } = notifiable.card;
+    return notifiable.type === 'stamp_card'
+      ? stampCardDAO.releaseNotificationClaim(id, claimedAt, notification_time_sent, client)
+      : giftCardDAO.releaseNotificationClaim(id, claimedAt, notification_time_sent, client);
+  }
 
-  // Delivery problems must never fail a check-in: the notification and the
-  // claims are already committed. If deliver() itself throws, the row stays
-  // `pending` and we hand back what we have.
-  async function deliverSafely(notification: Notification): Promise<Notification> {
+  // A failed send shouldn't spend the user's budget: they never received anything.
+  // Own transaction, same lock order as check-in (preferences row first, then cards),
+  // so it can't deadlock with a concurrent check-in.
+  async function refundQuota(result: CheckInResult, user_id: string): Promise<void> {
+    const { now, timezone } = result.context;
+
+    await withTransaction(pool, async (client) => {
+      const preferences =
+        await userNotificationPreferencesDAO.getUserNotificationPreferencesForUpdate(
+          user_id,
+          client,
+        );
+
+      // Only if the counter still belongs to the day we counted on: after midnight it's
+      // another day's count and isn't ours to touch. last_notified_date is left alone.
+      if (
+        preferences?.last_notified_date &&
+        isSameLocalDay(preferences.last_notified_date, now, timezone)
+      ) {
+        await userNotificationPreferencesDAO.recordNotificationsSent(
+          user_id,
+          {
+            counter: Math.max(preferences.daily_notification_counter - 1, 0),
+            last_notified_date: preferences.last_notified_date,
+          },
+          client,
+        );
+      }
+
+      for (const notifiable of result.eligible) {
+        await releaseClaim(notifiable, now, client);
+      }
+    });
+  }
+
+  // Delivery problems must never fail a check-in: the notification and the claims are
+  // already committed. If deliver() throws, the outcome is unknown (the push may have
+  // gone out), so the reservation is kept and the row stays as it is.
+  async function deliverSafely(
+    checkedIn: CheckInResult,
+    notification: Notification,
+    user_id: string,
+  ): Promise<Notification> {
+    let outcome;
     try {
-      const outcome = await notificationDeliveryService.deliver(notification);
-      return outcome.notification;
+      outcome = await notificationDeliveryService.deliver(notification);
     } catch (err) {
       console.error('check-in: push delivery threw', { notification_id: notification.id, err });
       return notification;
     }
+
+    if (outcome.result === 'failed') {
+      try {
+        await refundQuota(checkedIn, user_id);
+      } catch (err) {
+        console.error('check-in: could not refund quota', {
+          notification_id: notification.id,
+          err,
+        });
+      }
+    }
+
+    return outcome.notification;
   }
 
   return {
@@ -185,11 +248,11 @@ export function createCheckInService(
 
         return result;
       });
-      // Committed, and the preferences lock is released: a slow push can't
-      // hold up this user's next check-in, and a rolled-back check-in never pushes.
-      if (!checkedIn.notification) return checkedIn;
 
-      return { ...checkedIn, notification: await deliverSafely(checkedIn.notification) };
+      const { notification } = checkedIn;
+      if (!notification) return checkedIn;
+
+      return { ...checkedIn, notification: await deliverSafely(checkedIn, notification, user_id) };
     },
   };
 }
