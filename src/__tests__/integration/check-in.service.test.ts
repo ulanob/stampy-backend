@@ -364,4 +364,107 @@ describe('check-in service — real DAOs feeding selectRelevantCards and the eli
       expect(await checkInNotificationCount()).toBe(1);
     });
   });
+
+  describe('quota refund after a failed send', () => {
+    const outage = () =>
+      createFakePushSender({ 'tok-check-in': { ok: false, reason: 'unavailable' } });
+    const deadToken = () =>
+      createFakePushSender({ 'tok-check-in': { ok: false, reason: 'invalid_token' } });
+
+    async function claims() {
+      const stamp = await pool.query(
+        'SELECT notification_time_sent FROM stamp_cards WHERE id = $1',
+        [TEST_IDS.stampCard1],
+      );
+      const gift = await pool.query('SELECT notification_time_sent FROM gift_cards WHERE id = $1', [
+        TEST_IDS.giftCard1,
+      ]);
+      return {
+        stamp: stamp.rows[0].notification_time_sent as Date | null,
+        gift: gift.rows[0].notification_time_sent as Date | null,
+      };
+    }
+
+    async function counter() {
+      const prefs = await prefsDAO.getUserNotificationPreferencesByUserID(TEST_IDS.user1);
+      return prefs?.daily_notification_counter;
+    }
+
+    test.each([
+      ['an outage', async () => serviceWith(buildDeliveryService(outage()))],
+      ['an invalid token', async () => serviceWith(buildDeliveryService(deadToken()))],
+      [
+        'no registered device',
+        async () => {
+          await setDevices(TEST_IDS.user1, []);
+          return service;
+        },
+      ],
+    ])(
+      '%s gives back the counter and both card claims; the notification stays failed',
+      async (_label, build) => {
+        const failing = await build();
+
+        const result = await failing.checkIn(TEST_IDS.location1, TEST_IDS.user1);
+
+        expect(result.notification?.status).toBe('failed');
+        expect(await counter()).toBe(0);
+        expect(await claims()).toEqual({ stamp: null, gift: null });
+      },
+    );
+
+    test('restores the exact previous notification_time_sent, not just null', async () => {
+      const previous = new Date(Date.now() - 4 * 60 * 60 * 1000); // past the 3h default cooldown
+      await pool.query('UPDATE stamp_cards SET notification_time_sent = $1 WHERE id = $2', [
+        previous,
+        TEST_IDS.stampCard1,
+      ]);
+
+      await serviceWith(buildDeliveryService(outage())).checkIn(TEST_IDS.location1, TEST_IDS.user1);
+
+      expect((await claims()).stamp?.getTime()).toBe(previous.getTime());
+    });
+
+    test('after a failed send the attempt floor, not the cooldown, blocks an immediate retry', async () => {
+      await serviceWith(buildDeliveryService(outage())).checkIn(TEST_IDS.location1, TEST_IDS.user1);
+
+      const retry = await service.checkIn(TEST_IDS.location1, TEST_IDS.user1);
+
+      expect(retry.notification).toBeNull();
+      expect(retry.rejected).toHaveLength(2);
+      expect(retry.rejected.every((r) => r.reason === 'recent_attempt')).toBe(true);
+    });
+
+    test('once the floor has passed, the retry delivers and uses the budget normally', async () => {
+      await serviceWith(buildDeliveryService(outage())).checkIn(TEST_IDS.location1, TEST_IDS.user1);
+
+      const later = new Date(Date.now() + (ATTEMPT_FLOOR_SECONDS + 1) * 1000);
+      const retry = await service.checkIn(TEST_IDS.location1, TEST_IDS.user1, later);
+
+      expect(retry.notification?.status).toBe('sent');
+      expect(await counter()).toBe(1);
+      const { stamp, gift } = await claims();
+      expect(stamp).not.toBeNull();
+      expect(gift).not.toBeNull();
+    });
+
+    test('never undoes a claim made after ours', async () => {
+      const later = new Date(Date.now() + 60_000);
+      const racing: PushSender = {
+        async send() {
+          await pool.query('UPDATE stamp_cards SET notification_time_sent = $1 WHERE id = $2', [
+            later,
+            TEST_IDS.stampCard1,
+          ]);
+          return { ok: false, reason: 'unavailable' };
+        },
+      };
+
+      await serviceWith(buildDeliveryService(racing)).checkIn(TEST_IDS.location1, TEST_IDS.user1);
+
+      const { stamp, gift } = await claims();
+      expect(stamp?.getTime()).toBe(later.getTime()); // the later claim survives
+      expect(gift).toBeNull(); // ours was released
+    });
+  });
 });
