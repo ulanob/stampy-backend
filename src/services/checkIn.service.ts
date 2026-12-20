@@ -106,13 +106,24 @@ export function createCheckInService(
         const giftCards = await giftCardDAO.getAllGiftCardsByUserID(user_id, false, client);
         const relevant = selectRelevantCards(location.business_id, stampCards, giftCards);
 
+        // The floor's input: when this user last got a check-in notification here,
+        // whatever its status. Read under the preferences lock, so concurrent
+        // check-ins queue up and see each other's rows.
+        const last_attempt_at = await notificationDAO.getLatestCheckInCreatedAt(
+          user_id,
+          location.id,
+          client,
+        );
+
+        const eligibilityContext: EligibilityContext = { ...context, last_attempt_at };
+
         const result: CheckInResult = { context, eligible: [], rejected: [], notification: null };
 
         for (const notifiable of relevant) {
           const evaluation = evaluateEligibility(
             notifiable,
             preferences,
-            context,
+            eligibilityContext,
             ELIGIBILITY_CHECKS,
           );
 
