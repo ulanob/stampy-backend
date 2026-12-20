@@ -3,6 +3,7 @@ import { seed, clearAll, TEST_IDS } from '../../scripts/testSeed';
 import { authHeader } from '../helpers/auth';
 import pool from '../../lib/db';
 import { insertOtherUser, insertPrivateLocation } from '../helpers/visibility';
+import { setDevices } from '../helpers/pushDelivery';
 
 const BASE_URL = process.env.TEST_BASE_URL ?? 'http://localhost:3001';
 
@@ -88,6 +89,53 @@ describe('check-in route', () => {
       );
 
       await checkIn(rows[0].id).expect(404);
+    });
+  });
+  describe('check-in route: push delivery', () => {
+    beforeEach(async () => {
+      await pool.query(`DELETE FROM notifications WHERE type = 'check_in'`);
+      await pool.query(`UPDATE stamp_cards SET notification_time_sent = NULL WHERE user_id = $1`, [
+        TEST_IDS.user1,
+      ]);
+      await pool.query(`UPDATE gift_cards SET notification_time_sent = NULL WHERE user_id = $1`, [
+        TEST_IDS.user1,
+      ]);
+      await pool.query(
+        `UPDATE user_notification_preferences
+       SET daily_notification_counter = 0, last_notified_date = NULL WHERE user_id = $1`,
+        [TEST_IDS.user1],
+      );
+      await setDevices(TEST_IDS.user1, []);
+    });
+
+    async function latestCheckInNotification() {
+      const response = await request(BASE_URL)
+        .get(`/api/v1/users/${TEST_IDS.user1}/notifications`)
+        .set(auth)
+        .expect(200);
+      return response.body.find((n: { type: string }) => n.type === 'check_in');
+    }
+
+    test('a registered device gets the push: the notification is sent', async () => {
+      await request(BASE_URL)
+        .post(`/api/v1/users/${TEST_IDS.user1}/device-tokens`)
+        .set(auth)
+        .send({ platform: 'ios', token: `tok-${crypto.randomUUID()}` })
+        .expect(200);
+
+      await checkIn(TEST_IDS.location1).expect(204);
+
+      const notification = await latestCheckInNotification();
+      expect(notification.status).toBe('sent');
+      expect(notification.sent_at).not.toBeNull();
+    });
+
+    test('no registered device: the notification is failed', async () => {
+      await checkIn(TEST_IDS.location1).expect(204);
+
+      const notification = await latestCheckInNotification();
+      expect(notification.status).toBe('failed');
+      expect(notification.sent_at).toBeNull();
     });
   });
 });
