@@ -6,6 +6,7 @@ const deviceTokenTableName = 'device_tokens';
 export type DeviceTokenDAO = {
   upsertDeviceToken(fields: CreateDeviceTokenInput): Promise<DeviceToken>;
   deleteDeviceTokenByID(id: string, user_id: string): Promise<boolean>;
+  getDeviceTokensByUserID(user_id: string): Promise<DeviceToken[]>;
 };
 
 export function createDeviceTokenDAO(pool: Pool): DeviceTokenDAO {
@@ -37,6 +38,18 @@ export function createDeviceTokenDAO(pool: Pool): DeviceTokenDAO {
       const result = await pool.query(sqlString, [id, user_id]);
 
       return result.rows.length > 0;
+    },
+
+    async getDeviceTokensByUserID(user_id: string): Promise<DeviceToken[]> {
+      const sqlString = `
+        SELECT ${deviceTokenColumns}
+        FROM ${deviceTokenTableName}
+        WHERE user_id = $1
+        ORDER BY created_at DESC`;
+
+      const result = await pool.query(sqlString, [user_id]);
+
+      return result.rows.map((row) => mapDbRowToDeviceToken(row));
     },
   };
 }
