@@ -11,6 +11,10 @@ import {
   createNotificationDAO,
   createUserNotificationPreferencesDAO,
 } from '../../dao';
+import { createFakePushSender } from '../helpers/fakePushSender';
+import { buildDeliveryService, setDevices } from '../helpers/pushDelivery';
+import type { NotificationDeliveryService } from '../../services/notificationDelivery.service';
+import { PushSender } from '@/src/services/push-sender';
 
 beforeAll(async () => {
   await clearAll();
@@ -20,6 +24,8 @@ beforeAll(async () => {
 afterAll(async () => {
   await clearAll();
 });
+
+const sender = createFakePushSender();
 
 // checkIn writes (claims, notification, counter), so reset what it touches
 // to keep tests independent of order.
@@ -35,6 +41,8 @@ beforeEach(async () => {
     `UPDATE user_notification_preferences SET daily_notification_counter = 0, last_notified_date = NULL WHERE user_id = $1`,
     [TEST_IDS.user1],
   );
+  sender.calls.length = 0;
+  await setDevices(TEST_IDS.user1, ['tok-check-in']);
 });
 
 function emptyResultAt(location_id: string) {
@@ -55,16 +63,20 @@ describe('check-in service — real DAOs feeding selectRelevantCards and the eli
   const notificationDAO = createNotificationDAO(pool);
   const prefsDAO = createUserNotificationPreferencesDAO(pool);
   const timezoneService = createTimezoneService(userDAO, async () => []);
-  const service = createCheckInService(
-    locationDAO,
-    userDAO,
-    stampCardDAO,
-    giftCardDAO,
-    prefsDAO,
-    notificationDAO,
-    timezoneService,
-    pool,
-  );
+  function serviceWith(delivery: NotificationDeliveryService) {
+    return createCheckInService(
+      locationDAO,
+      userDAO,
+      stampCardDAO,
+      giftCardDAO,
+      prefsDAO,
+      notificationDAO,
+      timezoneService,
+      delivery,
+      pool,
+    );
+  }
+  const service = serviceWith(buildDeliveryService(sender));
 
   test('returns only the cards for the checked-in business, with derived values', async () => {
     // seed: user1 has stampCard1 (business1, 1 stamp) and giftCard1 (business1, $50),
@@ -122,7 +134,7 @@ describe('check-in service — real DAOs feeding selectRelevantCards and the eli
     expect(rows).toHaveLength(1);
     expect(rows[0].id).toBe(result.notification?.id);
     expect(rows[0].location_id).toBe(TEST_IDS.location1);
-    expect(rows[0].status).toBe('pending');
+    expect(rows[0].status).toBe('sent');
 
     // counter bumped once for the whole check-in, not once per card
     const prefs = await prefsDAO.getUserNotificationPreferencesByUserID(TEST_IDS.user1);
@@ -211,5 +223,65 @@ describe('check-in service — real DAOs feeding selectRelevantCards and the eli
         notifications_enabled: true,
       });
     }
+  });
+  test('pushes to the user’s device and returns the sent row', async () => {
+    const result = await service.checkIn(TEST_IDS.location1, TEST_IDS.user1);
+
+    expect(result.notification?.status).toBe('sent');
+    expect(result.notification?.sent_at).toBeInstanceOf(Date);
+    expect(sender.calls).toHaveLength(1);
+    expect(sender.calls[0].target.token).toBe('tok-check-in');
+    expect(sender.calls[0].message.data.notification_id).toBe(result.notification?.id);
+  });
+
+  test('marks the notification failed when the user has no devices', async () => {
+    await setDevices(TEST_IDS.user1, []);
+
+    const result = await service.checkIn(TEST_IDS.location1, TEST_IDS.user1);
+
+    expect(result.notification?.status).toBe('failed');
+    expect(sender.calls).toHaveLength(0);
+    const { rows } = await pool.query('SELECT status FROM notifications WHERE id = $1', [
+      result.notification?.id,
+    ]);
+    expect(rows[0].status).toBe('failed');
+  });
+
+  test('pushes only after the notification is committed and visible to other connections', async () => {
+    let statusSeenBySender: string | undefined;
+    const probe: PushSender = {
+      async send(_target, message) {
+        const { rows } = await pool.query('SELECT status FROM notifications WHERE id = $1', [
+          message.data.notification_id,
+        ]);
+        statusSeenBySender = rows[0]?.status;
+        return { ok: true };
+      },
+    };
+
+    await serviceWith(buildDeliveryService(probe)).checkIn(TEST_IDS.location1, TEST_IDS.user1);
+
+    // `pending`: the sender saw the committed row before it was marked sent
+    expect(statusSeenBySender).toBe('pending');
+  });
+
+  test('a delivery service that throws does not undo the check-in', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const exploding: NotificationDeliveryService = {
+      deliver: async () => {
+        throw new Error('boom');
+      },
+    };
+
+    const result = await serviceWith(exploding).checkIn(TEST_IDS.location1, TEST_IDS.user1);
+
+    expect(result.notification?.status).toBe('pending');
+    const { rows } = await pool.query('SELECT status FROM notifications WHERE id = $1', [
+      result.notification?.id,
+    ]);
+    expect(rows[0].status).toBe('pending');
+    const prefs = await prefsDAO.getUserNotificationPreferencesByUserID(TEST_IDS.user1);
+    expect(prefs?.daily_notification_counter).toBe(1);
+    errorSpy.mockRestore();
   });
 });

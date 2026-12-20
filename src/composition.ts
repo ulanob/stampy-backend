@@ -36,6 +36,8 @@ import {
   type LocationSource,
 } from './services/location-source';
 import { createDeviceTokenService } from './services/deviceToken.service';
+import { createNotificationDeliveryService } from './services/notificationDelivery.service';
+import { createLogPushSender } from './services/push-sender';
 
 export const stampCardDAO = createStampCardDAO(pool);
 export const stampCardEventDAO = createStampCardEventDAO(pool);
@@ -96,6 +98,14 @@ export const userNotificationPreferencesService = createUserNotificationPreferen
 export const notificationService = createNotificationService(notificationDAO, userDAO);
 export const deviceTokenService = createDeviceTokenService(deviceTokenDAO);
 export const timezoneService = createTimezoneService(userDAO, resolveTimezones);
+// Log-only until the SNS sender lands (Phase 3, slice 6): it marks notifications
+// `sent` without delivering anything, so it must not ship to production.
+export const pushSender = createLogPushSender();
+export const notificationDeliveryService = createNotificationDeliveryService(
+  notificationDAO,
+  deviceTokenDAO,
+  pushSender,
+);
 export const checkInService = createCheckInService(
   locationDAO,
   userDAO,
@@ -104,6 +114,7 @@ export const checkInService = createCheckInService(
   userNotificationPreferencesDAO,
   notificationDAO,
   timezoneService,
+  notificationDeliveryService,
   pool,
 );
 

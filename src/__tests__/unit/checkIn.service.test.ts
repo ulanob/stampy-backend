@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, Mock } from 'vitest';
 import type { Pool, PoolClient } from 'pg';
 import { createCheckInService } from '../../services/checkIn.service';
 import type { TimezoneService } from '../../services/timezone.service';
@@ -15,6 +15,8 @@ import type { GiftCard } from '../../models/gift-card.model';
 import type { UserNotificationPreferences } from '../../models/user-notification-preferences.model';
 import { NotFoundError, ValidationError, InvalidUUIDError } from '../../utils/validators';
 import { EligibilityContext } from '@/src/services/notification-eligibility/types';
+import type { NotificationDeliveryService } from '../../services/notificationDelivery.service';
+import type { Notification } from '../../models/notification.model';
 
 describe('checkInService.checkIn', () => {
   let mockClient: Partial<PoolClient>;
@@ -26,6 +28,7 @@ describe('checkInService.checkIn', () => {
   let notificationDAO: NotificationDAO;
   let prefsDAO: UserNotificationPreferencesDAO;
   let timezoneService: TimezoneService;
+  let notificationDeliveryService: NotificationDeliveryService;
 
   const validLocationId = 'b1b2c3d4-0000-0000-0000-000000000001';
   const validUserId = 'a1b2c3d4-0000-0000-0000-000000000005';
@@ -145,6 +148,13 @@ describe('checkInService.checkIn', () => {
     timezoneService = {
       correctUserTimezone: vi.fn().mockResolvedValue(baseUser.timezone), // 'UTC'
     };
+
+    notificationDeliveryService = {
+      deliver: vi.fn(async (notification: Notification) => ({
+        result: 'sent' as const,
+        notification,
+      })),
+    } as unknown as NotificationDeliveryService;
   });
 
   afterEach(() => {
@@ -160,6 +170,7 @@ describe('checkInService.checkIn', () => {
       prefsDAO,
       notificationDAO,
       timezoneService,
+      notificationDeliveryService,
       mockPool as Pool,
     );
   }
@@ -705,6 +716,66 @@ describe('checkInService.checkIn', () => {
       const result = await service().checkIn(validLocationId, validUserId);
 
       expect(result.eligible).toHaveLength(1);
+    });
+  });
+
+  describe('push delivery', () => {
+    beforeEach(() => {
+      (stampCardDAO.getAllStampCardsByUserID as any).mockResolvedValue([relevantStampCard]);
+    });
+
+    it('delivers the created notification and returns the delivered row', async () => {
+      const delivered = { ...createdNotification, status: 'failed' };
+      (notificationDeliveryService.deliver as any).mockResolvedValue({
+        result: 'failed',
+        notification: delivered,
+      });
+
+      const result = await service().checkIn(validLocationId, validUserId, now);
+
+      expect(notificationDeliveryService.deliver).toHaveBeenCalledWith(createdNotification);
+      expect(result.notification).toBe(delivered);
+    });
+
+    it('delivers only after the transaction has committed', async () => {
+      await service().checkIn(validLocationId, validUserId, now);
+
+      const query = mockClient.query as unknown as Mock;
+      const commitIndex = query.mock.calls.findIndex(([sql]) => sql === 'COMMIT');
+      expect(commitIndex).toBeGreaterThanOrEqual(0);
+
+      const deliver = notificationDeliveryService.deliver as unknown as Mock;
+      expect(deliver.mock.invocationCallOrder[0]).toBeGreaterThan(
+        query.mock.invocationCallOrder[commitIndex],
+      );
+    });
+
+    it('does not deliver when the transaction rolls back', async () => {
+      (notificationDAO.createNotification as any).mockRejectedValue(new Error('insert failed'));
+
+      await expect(service().checkIn(validLocationId, validUserId, now)).rejects.toThrow(
+        'insert failed',
+      );
+
+      expect(notificationDeliveryService.deliver).not.toHaveBeenCalled();
+    });
+
+    it('does not deliver when no card was eligible', async () => {
+      (stampCardDAO.getAllStampCardsByUserID as any).mockResolvedValue([]);
+
+      await service().checkIn(validLocationId, validUserId, now);
+
+      expect(notificationDeliveryService.deliver).not.toHaveBeenCalled();
+    });
+
+    it('still succeeds, returning the undelivered notification, when delivery throws', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      (notificationDeliveryService.deliver as any).mockRejectedValue(new Error('boom'));
+
+      const result = await service().checkIn(validLocationId, validUserId, now);
+
+      expect(result.notification).toBe(createdNotification);
+      errorSpy.mockRestore();
     });
   });
 });

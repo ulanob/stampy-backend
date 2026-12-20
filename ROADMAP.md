@@ -2,7 +2,7 @@
 
 The full picture, from the current branch through to a deployed v1. Phases are sequential; items inside a phase are roughly ordered. Anything not in the current phase goes to the Backlog, not into the branch.
 
-_Last updated: 2026-12-17_
+_Last updated: 2026-12-20_
 
 **v1 goal:** walk near a saved vendor on an Android phone and receive a push notification about the cards you have there, backed by a deployed AWS stack.
 
@@ -157,7 +157,7 @@ Design doc: `docs/locations-design.md`. Summary of what it settles:
 
 ---
 
-## Phase 2.7: Locations build (in progress)
+## Phase 2.7: Locations build (done)
 
 One branch per step; each is useful if the next one slips. Estimates are guesses.
 
@@ -202,14 +202,22 @@ One branch per step; each is useful if the next one slips. Estimates are guesses
 
 ---
 
-## Phase 3: Push delivery (backend)
+## Phase 3: Push delivery (in progress)
 
-- [ ] `PushSender` interface with a fake implementation for tests
+- [x] `PushSender` interface with a fake implementation for tests
 - [x] `device_tokens` table and registration endpoint
-- [ ] Status transitions: `pending` to `sent` or `failed`, set server-side
-- [ ] Decide who sets `sent_at`
-- [ ] Transition guards, including only allowing `sent` to `read`
-- [ ] Real implementation on AWS SNS (not Expo's push service), wired up once the mobile app can receive pushes
+- [x] Status transitions: `pending` to `sent` or `failed`, set server-side
+- [x] `sent_at` ownership: DAO sets it when successfully transitioning to `sent`
+- [x] Transition guards:
+  - `pending` → `sent`, `failed`, or `read`
+  - `sent` → `read`
+  - `failed` → `read`
+  - `read` → `read` (idempotent)
+- [x] Push delivery service with multi-device dispatch
+- [x] Invalid device-token pruning
+- [x] Push dispatch after transaction commit
+- [x] Delivery failures do not fail the originating check-in
+- [ ] AWS SNS implementation (native APNs/FCM tokens, not Expo), wired up once the mobile app can receive pushes
 
 ---
 
