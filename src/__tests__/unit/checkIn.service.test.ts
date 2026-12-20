@@ -15,6 +15,8 @@ import type { GiftCard } from '../../models/gift-card.model';
 import type { UserNotificationPreferences } from '../../models/user-notification-preferences.model';
 import { NotFoundError, ValidationError, InvalidUUIDError } from '../../utils/validators';
 import { EligibilityContext } from '@/src/services/notification-eligibility/types';
+import type { NotificationDeliveryService } from '../../services/notificationDelivery.service';
+import type { Notification } from '../../models/notification.model';
 
 describe('checkInService.checkIn', () => {
   let mockClient: Partial<PoolClient>;
@@ -26,6 +28,7 @@ describe('checkInService.checkIn', () => {
   let notificationDAO: NotificationDAO;
   let prefsDAO: UserNotificationPreferencesDAO;
   let timezoneService: TimezoneService;
+  let notificationDeliveryService: NotificationDeliveryService;
 
   const validLocationId = 'b1b2c3d4-0000-0000-0000-000000000001';
   const validUserId = 'a1b2c3d4-0000-0000-0000-000000000005';
@@ -145,6 +148,13 @@ describe('checkInService.checkIn', () => {
     timezoneService = {
       correctUserTimezone: vi.fn().mockResolvedValue(baseUser.timezone), // 'UTC'
     };
+
+    notificationDeliveryService = {
+      deliver: vi.fn(async (notification: Notification) => ({
+        result: 'sent' as const,
+        notification,
+      })),
+    } as unknown as NotificationDeliveryService;
   });
 
   afterEach(() => {
@@ -160,6 +170,7 @@ describe('checkInService.checkIn', () => {
       prefsDAO,
       notificationDAO,
       timezoneService,
+      notificationDeliveryService,
       mockPool as Pool,
     );
   }

@@ -11,6 +11,7 @@ import {
   createNotificationDAO,
   createUserNotificationPreferencesDAO,
 } from '../../dao';
+import { buildDeliveryService, setDevices } from '../helpers/pushDelivery';
 
 beforeAll(async () => {
   await clearAll();
@@ -34,12 +35,14 @@ function buildService(resolver: TimezoneResolver) {
     createUserNotificationPreferencesDAO(pool),
     createNotificationDAO(pool),
     timezoneService,
+    buildDeliveryService(),
     pool,
   );
 }
 
 // Back to the seeded baseline so tests in this file don't leak into each other.
 async function resetState() {
+  await setDevices(TEST_IDS.user1, ['tok-concurrency']);
   await pool.query("UPDATE users SET timezone = 'UTC' WHERE id = $1", [TEST_IDS.user1]);
   await pool.query(
     `UPDATE user_notification_preferences

@@ -11,6 +11,9 @@ import {
   createNotificationDAO,
   createUserNotificationPreferencesDAO,
 } from '../../dao';
+import { createFakePushSender } from '../helpers/fakePushSender';
+import { buildDeliveryService, setDevices } from '../helpers/pushDelivery';
+import type { NotificationDeliveryService } from '../../services/notificationDelivery.service';
 
 beforeAll(async () => {
   await clearAll();
@@ -20,6 +23,8 @@ beforeAll(async () => {
 afterAll(async () => {
   await clearAll();
 });
+
+const sender = createFakePushSender();
 
 // checkIn writes (claims, notification, counter), so reset what it touches
 // to keep tests independent of order.
@@ -35,6 +40,8 @@ beforeEach(async () => {
     `UPDATE user_notification_preferences SET daily_notification_counter = 0, last_notified_date = NULL WHERE user_id = $1`,
     [TEST_IDS.user1],
   );
+  sender.calls.length = 0;
+  await setDevices(TEST_IDS.user1, ['tok-check-in']);
 });
 
 function emptyResultAt(location_id: string) {
@@ -55,16 +62,20 @@ describe('check-in service — real DAOs feeding selectRelevantCards and the eli
   const notificationDAO = createNotificationDAO(pool);
   const prefsDAO = createUserNotificationPreferencesDAO(pool);
   const timezoneService = createTimezoneService(userDAO, async () => []);
-  const service = createCheckInService(
-    locationDAO,
-    userDAO,
-    stampCardDAO,
-    giftCardDAO,
-    prefsDAO,
-    notificationDAO,
-    timezoneService,
-    pool,
-  );
+  function serviceWith(delivery: NotificationDeliveryService) {
+    return createCheckInService(
+      locationDAO,
+      userDAO,
+      stampCardDAO,
+      giftCardDAO,
+      prefsDAO,
+      notificationDAO,
+      timezoneService,
+      delivery,
+      pool,
+    );
+  }
+  const service = serviceWith(buildDeliveryService(sender));
 
   test('returns only the cards for the checked-in business, with derived values', async () => {
     // seed: user1 has stampCard1 (business1, 1 stamp) and giftCard1 (business1, $50),
@@ -122,7 +133,7 @@ describe('check-in service — real DAOs feeding selectRelevantCards and the eli
     expect(rows).toHaveLength(1);
     expect(rows[0].id).toBe(result.notification?.id);
     expect(rows[0].location_id).toBe(TEST_IDS.location1);
-    expect(rows[0].status).toBe('pending');
+    expect(rows[0].status).toBe('sent');
 
     // counter bumped once for the whole check-in, not once per card
     const prefs = await prefsDAO.getUserNotificationPreferencesByUserID(TEST_IDS.user1);

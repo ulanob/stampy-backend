@@ -21,6 +21,7 @@ import {
 } from './notification-eligibility';
 import { isSameLocalDay } from './notification-eligibility/checks/utils';
 import type { TimezoneService } from './timezone.service';
+import type { NotificationDeliveryService } from './notificationDelivery.service';
 
 export type RejectedCard = {
   notifiable: NotifiableCard;
@@ -32,7 +33,7 @@ export type CheckInResult = {
   context: EligibilityContext;
   eligible: NotifiableCard[]; // passed the pipeline AND won the claim; these are in the notification
   rejected: RejectedCard[];
-  notification: Notification | null;
+  notification: Notification | null; // the row after delivery: its status is the push outcome
 };
 
 export type CheckInService = {
@@ -47,6 +48,7 @@ export function createCheckInService(
   userNotificationPreferencesDAO: UserNotificationPreferencesDAO,
   notificationDAO: NotificationDAO,
   timezoneService: TimezoneService,
+  notificationDeliveryService: NotificationDeliveryService,
   pool: Pool,
 ): CheckInService {
   function claimCard(notifiable: NotifiableCard, now: Date, client: PoolClient): Promise<boolean> {
@@ -54,6 +56,19 @@ export function createCheckInService(
     return notifiable.type === 'stamp_card'
       ? stampCardDAO.claimNotification(id, notification_time_sent, now, client)
       : giftCardDAO.claimNotification(id, notification_time_sent, now, client);
+  }
+
+  // Delivery problems must never fail a check-in: the notification and the
+  // claims are already committed. If deliver() itself throws, the row stays
+  // `pending` and we hand back what we have.
+  async function deliverSafely(notification: Notification): Promise<Notification> {
+    try {
+      const outcome = await notificationDeliveryService.deliver(notification);
+      return outcome.notification;
+    } catch (err) {
+      console.error('check-in: push delivery threw', { notification_id: notification.id, err });
+      return notification;
+    }
   }
 
   return {
@@ -76,7 +91,7 @@ export function createCheckInService(
 
       const context: EligibilityContext = { now, location_id: location.id, timezone };
 
-      return withTransaction(pool, async (client) => {
+      const checkedIn = await withTransaction(pool, async (client) => {
         // Lock first: concurrent check-ins for this user queue here, and every
         // read below sees the state the previous check-in committed.
         const preferences =
@@ -159,6 +174,11 @@ export function createCheckInService(
 
         return result;
       });
+      // Committed, and the preferences lock is released: a slow push can't
+      // hold up this user's next check-in, and a rolled-back check-in never pushes.
+      if (!checkedIn.notification) return checkedIn;
+
+      return { ...checkedIn, notification: await deliverSafely(checkedIn.notification) };
     },
   };
 }
