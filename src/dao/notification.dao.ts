@@ -18,6 +18,12 @@ export type NotificationDAO = {
   markNotificationSent(id: string): Promise<Notification | null>; // also sets sent_at
   markNotificationFailed(id: string): Promise<Notification | null>;
   markNotificationRead(id: string): Promise<Notification | null>;
+  // When this user last got a check-in notification at this location, whatever its status.
+  getLatestCheckInCreatedAt(
+    user_id: string,
+    location_id: string,
+    executor: Executor,
+  ): Promise<Date | null>;
 };
 
 export function createNotificationDAO(pool: Pool): NotificationDAO {
@@ -73,6 +79,24 @@ export function createNotificationDAO(pool: Pool): NotificationDAO {
       const result = await executor.query(sqlString, inputs);
 
       return mapDbRowToNotification(result.rows[0]);
+    },
+
+    async getLatestCheckInCreatedAt(
+      user_id: string,
+      location_id: string,
+      executor: Executor,
+    ): Promise<Date | null> {
+      const sqlString = `
+        SELECT created_at
+        FROM ${notificationTableName}
+        WHERE user_id = $1 AND location_id = $2 AND type = 'check_in'
+        ORDER BY created_at DESC
+        LIMIT 1
+      `;
+
+      const result = await executor.query(sqlString, [user_id, location_id]);
+      const row = result.rows[0];
+      return row ? new Date(row.created_at) : null;
     },
 
     async getNotificationByID(id: string): Promise<Notification | null> {
