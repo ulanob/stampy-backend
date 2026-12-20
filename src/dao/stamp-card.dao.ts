@@ -36,6 +36,14 @@ export type StampCardDAO = {
     executor: Executor,
   ): Promise<boolean>;
   lockStampCardByID(id: string, user_id: string, executor: Executor): Promise<void>;
+  // Undo a claim (the check-in's push failed): puts `restore` back, but only while the
+  // stored value is still `claimed`, so a later claim is never undone.
+  releaseNotificationClaim(
+    id: string,
+    claimed: Date,
+    restore: Date | null,
+    executor: Executor,
+  ): Promise<boolean>;
 };
 
 export function createStampCardDAO(pool: Pool): StampCardDAO {
@@ -216,6 +224,24 @@ export function createStampCardDAO(pool: Pool): StampCardDAO {
         `SELECT id FROM ${stampCardTableName} WHERE id = $1 AND user_id = $2 FOR UPDATE`,
         [id, user_id],
       );
+    },
+
+    async releaseNotificationClaim(
+      id: string,
+      claimed: Date,
+      restore: Date | null,
+      executor: Executor,
+    ): Promise<boolean> {
+      const sqlString = `
+        UPDATE ${stampCardTableName}
+        SET notification_time_sent = $2,
+            updated_at = NOW()
+        WHERE id = $1
+          AND notification_time_sent IS NOT DISTINCT FROM $3::timestamptz
+      `;
+
+      const result = await executor.query(sqlString, [id, restore, claimed]);
+      return result.rowCount === 1;
     },
   };
 }

@@ -19,11 +19,13 @@ const cases = [
     name: 'stamp_cards',
     id: TEST_IDS.stampCard1,
     claim: stampCardDAO.claimNotification,
+    release: stampCardDAO.releaseNotificationClaim,
   },
   {
     name: 'gift_cards',
     id: TEST_IDS.giftCard1,
     claim: giftCardDAO.claimNotification,
+    release: giftCardDAO.releaseNotificationClaim,
   },
 ];
 
@@ -31,7 +33,7 @@ const cases = [
 const T1 = new Date('2026-06-15T12:00:00.123Z');
 const T2 = new Date('2026-06-15T13:00:00.456Z');
 
-describe.each(cases)('claimNotification — $name', ({ name, id, claim }) => {
+describe.each(cases)('claimNotification — $name', ({ name, id, claim, release }) => {
   async function stored(): Promise<Date | null> {
     const { rows } = await pool.query(`SELECT notification_time_sent FROM ${name} WHERE id = $1`, [
       id,
@@ -84,5 +86,27 @@ describe.each(cases)('claimNotification — $name', ({ name, id, claim }) => {
   test('writes the value it was given', async () => {
     await claim(id, null, T1, pool);
     expect((await stored())?.getTime()).toBe(T1.getTime());
+  });
+
+  test('release puts the previous value back while the stored value is still our claim', async () => {
+    await setStored(T1);
+    await claim(id, T1, T2, pool);
+
+    expect(await release(id, T2, T1, pool)).toBe(true);
+    expect((await stored())?.getTime()).toBe(T1.getTime());
+  });
+
+  test('release restores null for a card that was never notified', async () => {
+    await claim(id, null, T1, pool);
+
+    expect(await release(id, T1, null, pool)).toBe(true);
+    expect(await stored()).toBeNull();
+  });
+
+  test('release does nothing when a later claim has replaced ours', async () => {
+    await setStored(T2); // someone claimed after us
+
+    expect(await release(id, T1, null, pool)).toBe(false);
+    expect((await stored())?.getTime()).toBe(T2.getTime());
   });
 });
