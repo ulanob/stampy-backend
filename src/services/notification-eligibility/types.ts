@@ -12,6 +12,7 @@ export type EligibilityContext = {
   now: Date;
   location_id: string;
   timezone: string;
+  last_attempt_at?: Date | null;
 };
 
 export interface EligibilityCheck {

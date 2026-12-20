@@ -6,6 +6,7 @@ import { expirationCheck } from './checks/expiration.check';
 import { generalWindowCheck } from './checks/generalWindow.check';
 import { notificationsEnabledCheck } from './checks/notificationsEnabled.check';
 import { quietHoursCheck } from './checks/quietHours.check';
+import { recentAttemptCheck } from './checks/recentAttempt.check';
 
 export const ELIGIBILITY_CHECKS = [
   notificationsEnabledCheck,
@@ -16,6 +17,7 @@ export const ELIGIBILITY_CHECKS = [
   cardWindowCheck,
   cooldownCheck,
   expirationCheck,
+  recentAttemptCheck,
 ];
 
 export * from './types';
