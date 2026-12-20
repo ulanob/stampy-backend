@@ -15,6 +15,7 @@ import { createFakePushSender } from '../helpers/fakePushSender';
 import { buildDeliveryService, setDevices } from '../helpers/pushDelivery';
 import type { NotificationDeliveryService } from '../../services/notificationDelivery.service';
 import { PushSender } from '@/src/services/push-sender';
+import { ATTEMPT_FLOOR_SECONDS } from '../../services/notification-eligibility/checks/recentAttempt.check';
 
 beforeAll(async () => {
   await clearAll();
@@ -283,5 +284,60 @@ describe('check-in service — real DAOs feeding selectRelevantCards and the eli
     const prefs = await prefsDAO.getUserNotificationPreferencesByUserID(TEST_IDS.user1);
     expect(prefs?.daily_notification_counter).toBe(1);
     errorSpy.mockRestore();
+  });
+  describe('attempt floor', () => {
+    async function checkInNotificationCount() {
+      const { rows } = await pool.query(
+        `SELECT COUNT(*) FROM notifications WHERE type = 'check_in' AND user_id = $1`,
+        [TEST_IDS.user1],
+      );
+      return Number(rows[0].count);
+    }
+
+    test('a second check-in right after a failed one creates nothing, so the floor does not depend on delivery', async () => {
+      await setDevices(TEST_IDS.user1, []);
+
+      const first = await service.checkIn(TEST_IDS.location1, TEST_IDS.user1);
+      expect(first.notification?.status).toBe('failed');
+
+      const second = await service.checkIn(TEST_IDS.location1, TEST_IDS.user1);
+
+      expect(second.eligible).toEqual([]);
+      expect(second.rejected).toHaveLength(2);
+      expect(second.rejected.every((r) => r.reason === 'recent_attempt')).toBe(true);
+      expect(second.notification).toBeNull();
+      expect(await checkInNotificationCount()).toBe(1);
+    });
+
+    test('allows another attempt once the floor has passed', async () => {
+      await service.checkIn(TEST_IDS.location1, TEST_IDS.user1);
+
+      const later = new Date(Date.now() + (ATTEMPT_FLOOR_SECONDS + 1) * 1000);
+      const second = await service.checkIn(TEST_IDS.location1, TEST_IDS.user1, later);
+
+      expect(second.eligible).toHaveLength(2);
+      expect(second.notification).not.toBeNull();
+      expect(await checkInNotificationCount()).toBe(2);
+    });
+
+    test('is per location: checking in somewhere else right after is not blocked', async () => {
+      await service.checkIn(TEST_IDS.location1, TEST_IDS.user1);
+
+      const elsewhere = await service.checkIn(TEST_IDS.location2, TEST_IDS.user1);
+
+      expect(elsewhere.notification).not.toBeNull();
+    });
+
+    test('two simultaneous check-ins at one location create exactly one notification', async () => {
+      const results = await Promise.all([
+        service.checkIn(TEST_IDS.location1, TEST_IDS.user1),
+        service.checkIn(TEST_IDS.location1, TEST_IDS.user1),
+      ]);
+
+      expect(results.filter((r) => r.notification !== null)).toHaveLength(1);
+      const loser = results.find((r) => r.notification === null)!;
+      expect(loser.rejected.every((r) => r.reason === 'recent_attempt')).toBe(true);
+      expect(await checkInNotificationCount()).toBe(1);
+    });
   });
 });

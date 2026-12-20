@@ -138,6 +138,7 @@ describe('checkInService.checkIn', () => {
 
     notificationDAO = {
       createNotification: vi.fn().mockResolvedValue(createdNotification),
+      getLatestCheckInCreatedAt: vi.fn().mockResolvedValue(null),
     } as unknown as NotificationDAO;
 
     prefsDAO = {
@@ -776,6 +777,63 @@ describe('checkInService.checkIn', () => {
 
       expect(result.notification).toBe(createdNotification);
       errorSpy.mockRestore();
+    });
+  });
+
+  describe('attempt floor', () => {
+    beforeEach(() => {
+      (stampCardDAO.getAllStampCardsByUserID as any).mockResolvedValue([relevantStampCard]);
+    });
+
+    it('rejects every card with recent_attempt, creating nothing and pushing nothing', async () => {
+      (notificationDAO.getLatestCheckInCreatedAt as any).mockResolvedValue(
+        new Date(now.getTime() - 60_000),
+      );
+
+      const result = await service().checkIn(validLocationId, validUserId, now);
+
+      expect(result.eligible).toEqual([]);
+      expect(result.rejected.map((r) => r.reason)).toEqual(['recent_attempt']);
+      expect(result.notification).toBeNull();
+      expect(notificationDAO.createNotification).not.toHaveBeenCalled();
+      expect(notificationDeliveryService.deliver).not.toHaveBeenCalled();
+      expect(stampCardDAO.claimNotification).not.toHaveBeenCalled();
+    });
+
+    it('lets the check-in through once the last attempt is older than the floor', async () => {
+      (notificationDAO.getLatestCheckInCreatedAt as any).mockResolvedValue(
+        new Date(now.getTime() - 10 * 60_000),
+      );
+
+      const result = await service().checkIn(validLocationId, validUserId, now);
+
+      expect(result.eligible).toHaveLength(1);
+      expect(result.notification).not.toBeNull();
+    });
+
+    it('looks the attempt up inside the transaction, after taking the preferences lock', async () => {
+      await service().checkIn(validLocationId, validUserId, now);
+
+      expect(notificationDAO.getLatestCheckInCreatedAt).toHaveBeenCalledWith(
+        validUserId,
+        validLocationId,
+        mockClient,
+      );
+      const lockOrder = (prefsDAO.getUserNotificationPreferencesForUpdate as any).mock
+        .invocationCallOrder[0];
+      const lookupOrder = (notificationDAO.getLatestCheckInCreatedAt as any).mock
+        .invocationCallOrder[0];
+      expect(lookupOrder).toBeGreaterThan(lockOrder);
+    });
+
+    it('keeps last_attempt_at out of the returned context', async () => {
+      (notificationDAO.getLatestCheckInCreatedAt as any).mockResolvedValue(
+        new Date(now.getTime() - 60_000),
+      );
+
+      const result = await service().checkIn(validLocationId, validUserId, now);
+
+      expect(result.context).toEqual(context);
     });
   });
 });
