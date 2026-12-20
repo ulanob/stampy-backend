@@ -286,6 +286,29 @@ describe('check-in service — real DAOs feeding selectRelevantCards and the eli
     errorSpy.mockRestore();
   });
   describe('attempt floor', () => {
+    // A NULL cooldown falls back to the 3-hour default (`??` keeps an explicit 0), so 0
+    // is how a test turns the cooldown off and leaves the floor as the only thing in the way.
+    beforeEach(async () => {
+      await pool.query(
+        `UPDATE stamp_cards SET notification_cooldown_seconds = 0 WHERE user_id = $1`,
+        [TEST_IDS.user1],
+      );
+      await pool.query(
+        `UPDATE gift_cards SET notification_cooldown_seconds = 0 WHERE user_id = $1`,
+        [TEST_IDS.user1],
+      );
+    });
+
+    afterEach(async () => {
+      await pool.query(
+        `UPDATE stamp_cards SET notification_cooldown_seconds = NULL WHERE user_id = $1`,
+        [TEST_IDS.user1],
+      );
+      await pool.query(
+        `UPDATE gift_cards SET notification_cooldown_seconds = NULL WHERE user_id = $1`,
+        [TEST_IDS.user1],
+      );
+    });
     async function checkInNotificationCount() {
       const { rows } = await pool.query(
         `SELECT COUNT(*) FROM notifications WHERE type = 'check_in' AND user_id = $1`,
@@ -329,9 +352,10 @@ describe('check-in service — real DAOs feeding selectRelevantCards and the eli
     });
 
     test('two simultaneous check-ins at one location create exactly one notification', async () => {
+      const now = new Date(); // shared, so neither call sees a negative elapsed time
       const results = await Promise.all([
-        service.checkIn(TEST_IDS.location1, TEST_IDS.user1),
-        service.checkIn(TEST_IDS.location1, TEST_IDS.user1),
+        service.checkIn(TEST_IDS.location1, TEST_IDS.user1, now),
+        service.checkIn(TEST_IDS.location1, TEST_IDS.user1, now),
       ]);
 
       expect(results.filter((r) => r.notification !== null)).toHaveLength(1);
