@@ -217,7 +217,10 @@ One branch per step; each is useful if the next one slips. Estimates are guesses
 - [x] Invalid device-token pruning
 - [x] Push dispatch after transaction commit
 - [x] Delivery failures do not fail the originating check-in
+- [x] Check-in attempt floor: one check-in notification per user per location per 5 minutes, regardless of delivery status
+- [x] Refund the daily cap and card cooldown when a send fails (the budget is spent only by notifications the user actually received)
 - [ ] AWS SNS implementation (native APNs/FCM tokens, not Expo), wired up once the mobile app can receive pushes
+  - The log-only sender marks notifications `sent` without delivering anything: replace it before any deploy
 
 ---
 
@@ -270,6 +273,7 @@ Small and known, deliberately off the current branch.
 - Publish the Google OAuth consent screen out of Testing mode before launch (until then only listed test users can sign in).
 - Re-run the first-sign-in check on a fresh Google account in case the link-on-first-attempt behaviour changes; community reports say the first attempt after linking in a Pre sign-up trigger can fail.
 - Franchise-specific cards: an optional restriction on a card (nullable `location_id`, or a join table for several stores), checked only when set. Not needed while cards belong to the business.
+- Hide or skip failed rows for users with zero devices, return 400 for unparseable JSON bodies, and a sweep that only marks stale pending rows failed.
 
 ## Deferred (revisit only with a trigger)
 
