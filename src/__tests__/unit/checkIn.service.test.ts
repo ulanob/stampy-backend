@@ -129,11 +129,13 @@ describe('checkInService.checkIn', () => {
     stampCardDAO = {
       getAllStampCardsByUserID: vi.fn().mockResolvedValue([]),
       claimNotification: vi.fn().mockResolvedValue(true),
+      releaseNotificationClaim: vi.fn().mockResolvedValue(true),
     } as unknown as StampCardDAO;
 
     giftCardDAO = {
       getAllGiftCardsByUserID: vi.fn().mockResolvedValue([]),
       claimNotification: vi.fn().mockResolvedValue(true),
+      releaseNotificationClaim: vi.fn().mockResolvedValue(true),
     } as unknown as GiftCardDAO;
 
     notificationDAO = {
@@ -776,6 +778,159 @@ describe('checkInService.checkIn', () => {
       const result = await service().checkIn(validLocationId, validUserId, now);
 
       expect(result.notification).toBe(createdNotification);
+      errorSpy.mockRestore();
+
+      expect(stampCardDAO.releaseNotificationClaim).not.toHaveBeenCalled();
+      expect(prefsDAO.recordNotificationsSent).toHaveBeenCalledTimes(1); // only the check-in's own bump
+    });
+  });
+
+  describe('quota refund after a failed send', () => {
+    const failedNotification = { ...createdNotification, status: 'failed' };
+
+    beforeEach(() => {
+      (stampCardDAO.getAllStampCardsByUserID as any).mockResolvedValue([relevantStampCard]);
+      (notificationDeliveryService.deliver as any).mockResolvedValue({
+        result: 'failed',
+        notification: failedNotification,
+      });
+    });
+
+    // 1st read happens inside the check-in, 2nd inside the refund (after the bump)
+    function prefsReads(afterCheckIn: Partial<UserNotificationPreferences>) {
+      (prefsDAO.getUserNotificationPreferencesForUpdate as any)
+        .mockResolvedValueOnce(basePreferences)
+        .mockResolvedValueOnce({ ...basePreferences, ...afterCheckIn });
+    }
+
+    const bumped = { daily_notification_counter: 1, last_notified_date: now };
+
+    it('gives back one count and restores the card claim, and returns the failed row', async () => {
+      prefsReads(bumped);
+
+      const result = await service().checkIn(validLocationId, validUserId, now);
+
+      expect(result.notification).toBe(failedNotification);
+      expect(prefsDAO.recordNotificationsSent).toHaveBeenLastCalledWith(
+        validUserId,
+        { counter: 0, last_notified_date: now },
+        mockClient,
+      );
+      expect(stampCardDAO.releaseNotificationClaim).toHaveBeenCalledWith(
+        relevantStampCard.id,
+        now,
+        null,
+        mockClient,
+      );
+    });
+
+    it('restores the previous notification_time_sent, not just null', async () => {
+      const previous = new Date(now.getTime() - 4 * 60 * 60 * 1000); // past the 3h default cooldown
+      (stampCardDAO.getAllStampCardsByUserID as any).mockResolvedValue([
+        { ...relevantStampCard, notification_time_sent: previous },
+      ]);
+      prefsReads(bumped);
+
+      await service().checkIn(validLocationId, validUserId, now);
+
+      expect(stampCardDAO.releaseNotificationClaim).toHaveBeenCalledWith(
+        relevantStampCard.id,
+        now,
+        previous,
+        mockClient,
+      );
+    });
+
+    it('releases a gift card claim through the gift card DAO', async () => {
+      (giftCardDAO.getAllGiftCardsByUserID as any).mockResolvedValue([relevantGiftCard]);
+      prefsReads(bumped);
+
+      await service().checkIn(validLocationId, validUserId, now);
+
+      expect(giftCardDAO.releaseNotificationClaim).toHaveBeenCalledWith(
+        relevantGiftCard.id,
+        now,
+        null,
+        mockClient,
+      );
+      expect(stampCardDAO.releaseNotificationClaim).toHaveBeenCalledWith(
+        relevantStampCard.id,
+        now,
+        null,
+        mockClient,
+      );
+    });
+
+    it('never takes the counter below zero', async () => {
+      prefsReads({ daily_notification_counter: 0, last_notified_date: now });
+
+      await service().checkIn(validLocationId, validUserId, now);
+
+      expect(prefsDAO.recordNotificationsSent).toHaveBeenLastCalledWith(
+        validUserId,
+        { counter: 0, last_notified_date: now },
+        mockClient,
+      );
+    });
+
+    it('leaves the counter alone when it now belongs to another local day, but still restores the card', async () => {
+      prefsReads({
+        daily_notification_counter: 1,
+        last_notified_date: new Date('2026-06-16T12:00:00Z'),
+      });
+
+      await service().checkIn(validLocationId, validUserId, now);
+
+      expect(prefsDAO.recordNotificationsSent).toHaveBeenCalledTimes(1); // the check-in's own bump
+      expect(stampCardDAO.releaseNotificationClaim).toHaveBeenCalled();
+    });
+
+    it.each(['sent', 'skipped'] as const)('does not refund when delivery is %s', async (result) => {
+      (notificationDeliveryService.deliver as any).mockResolvedValue({
+        result,
+        notification: createdNotification,
+      });
+
+      await service().checkIn(validLocationId, validUserId, now);
+
+      expect(prefsDAO.recordNotificationsSent).toHaveBeenCalledTimes(1);
+      expect(stampCardDAO.releaseNotificationClaim).not.toHaveBeenCalled();
+    });
+
+    it('does not refund when delivery throws: the outcome is unknown', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      (notificationDeliveryService.deliver as any).mockRejectedValue(new Error('boom'));
+
+      await service().checkIn(validLocationId, validUserId, now);
+
+      expect(prefsDAO.recordNotificationsSent).toHaveBeenCalledTimes(1);
+      expect(stampCardDAO.releaseNotificationClaim).not.toHaveBeenCalled();
+      errorSpy.mockRestore();
+    });
+
+    it('refunds in its own transaction, after delivery, locking preferences before touching cards', async () => {
+      prefsReads(bumped);
+
+      await service().checkIn(validLocationId, validUserId, now);
+
+      expect(mockPool.connect).toHaveBeenCalledTimes(2);
+      const lockOrder = (prefsDAO.getUserNotificationPreferencesForUpdate as any).mock
+        .invocationCallOrder;
+      const deliverOrder = (notificationDeliveryService.deliver as any).mock.invocationCallOrder[0];
+      const releaseOrder = (stampCardDAO.releaseNotificationClaim as any).mock
+        .invocationCallOrder[0];
+      expect(deliverOrder).toBeLessThan(lockOrder[1]);
+      expect(lockOrder[1]).toBeLessThan(releaseOrder);
+    });
+
+    it('still succeeds, returning the failed row, when the refund itself fails', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      prefsReads(bumped);
+      (stampCardDAO.releaseNotificationClaim as any).mockRejectedValue(new Error('db down'));
+
+      const result = await service().checkIn(validLocationId, validUserId, now);
+
+      expect(result.notification).toBe(failedNotification);
       errorSpy.mockRestore();
     });
   });
