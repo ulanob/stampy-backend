@@ -12,13 +12,21 @@ import {
 import { UnauthorizedError } from '../../utils/validators';
 import { createCognitoTokenVerifier } from '../../lib/auth/token-verifier';
 
-const { verifyMock } = vi.hoisted(() => ({ verifyMock: vi.fn() }));
+const { verifyMock, createMock } = vi.hoisted(() => {
+  const verifyMock = vi.fn();
+  return { verifyMock, createMock: vi.fn(() => ({ verify: verifyMock })) };
+});
 
 vi.mock('aws-jwt-verify', () => ({
-  CognitoJwtVerifier: { create: () => ({ verify: verifyMock }) },
+  CognitoJwtVerifier: { create: createMock },
 }));
 
 describe('createCognitoTokenVerifier', () => {
+  it('passes every allowed client id to the library', () => {
+    createCognitoTokenVerifier({ userPoolId: 'pool', clientId: ['a', 'b'] });
+    expect(createMock).toHaveBeenLastCalledWith(expect.objectContaining({ clientId: ['a', 'b'] }));
+  });
+
   const verifier = createCognitoTokenVerifier({ userPoolId: 'pool', clientId: 'client' });
 
   it('returns the sub for a valid token', async () => {

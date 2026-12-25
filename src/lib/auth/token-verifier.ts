@@ -37,7 +37,7 @@ function isTokenError(err: unknown): boolean {
 
 export function createCognitoTokenVerifier(config: {
   userPoolId: string;
-  clientId: string;
+  clientId: string | string[];
 }): TokenVerifier {
   // Verifies signature (cached JWKS), issuer, expiry, token_use and client_id.
   const verifier = CognitoJwtVerifier.create({

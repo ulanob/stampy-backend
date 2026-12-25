@@ -4,7 +4,12 @@ export function requireEnv(name: string): string {
   return value;
 }
 
+const clientIds = [
+  requireEnv('COGNITO_APP_CLIENT_ID'),
+  process.env.COGNITO_MOBILE_CLIENT_ID,
+].filter((id): id is string => !!id);
+
 export const cognitoConfig = {
   userPoolId: requireEnv('COGNITO_USER_POOL_ID'),
-  clientId: requireEnv('COGNITO_APP_CLIENT_ID'),
+  clientId: clientIds,
 };
