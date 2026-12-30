@@ -3,6 +3,7 @@ import {
   StampCard,
   CreateStampCardRequestBody,
   UpdateStampCardInput,
+  StampCardListItem,
 } from '../models/stamp-card.model';
 import { NotFoundError, validateUUID, ValidationError } from '../utils/validators';
 import { Pool } from 'pg';
@@ -12,7 +13,7 @@ import { PrivateBusinessService } from './privateBusiness.service';
 
 export type StampCardService = {
   createStampCard(fields: CreateStampCardRequestBody): Promise<StampCard>;
-  getAllStampCardsByUserId(user_id: string, includeDeleted?: boolean): Promise<StampCard[]>;
+  getAllStampCardsByUserId(user_id: string, includeDeleted?: boolean): Promise<StampCardListItem[]>;
   getStampCardByID(id: string, user_id: string): Promise<StampCard>;
   updateStampCardByID(
     id: string,
@@ -87,7 +88,10 @@ export function createStampCardService(
       );
     },
 
-    async getAllStampCardsByUserId(user_id: string, includeDeleted = false): Promise<StampCard[]> {
+    async getAllStampCardsByUserId(
+      user_id: string,
+      includeDeleted = false,
+    ): Promise<StampCardListItem[]> {
       validateUUID(user_id);
       await assertExists(() => userDAO.getUserByID(user_id), 'User not found');
 

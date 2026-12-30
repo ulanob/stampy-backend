@@ -4,6 +4,7 @@ import {
   CreateStampCardInput,
   UpdateStampCardInput,
   StampCardStatus,
+  StampCardListItem,
 } from '@/src/models/index.model';
 import { NotificationWindowDays } from '../models/shared.types';
 import { Executor } from './types';
@@ -22,7 +23,7 @@ export type StampCardDAO = {
     user_id: string,
     includeDeleted?: boolean,
     executor?: Executor,
-  ): Promise<StampCard[]>;
+  ): Promise<StampCardListItem[]>;
   updateStampCardByID(
     id: string,
     updates: UpdateStampCardInput,
@@ -128,20 +129,23 @@ export function createStampCardDAO(pool: Pool): StampCardDAO {
       user_id: string,
       includeDeleted: boolean = false,
       executor: Executor = pool,
-    ): Promise<StampCard[]> {
+    ): Promise<StampCardListItem[]> {
       const sqlString = `
-        SELECT ${stampCardColumns}, ${stampsAcquiredExpr}
+        SELECT ${stampCardColumns}, ${stampsAcquiredExpr}, b.name AS business_name
         FROM ${stampCardTableName}
+        JOIN businesses b ON b.id = ${stampCardTableName}.business_id
         LEFT JOIN stamp_card_events e ON e.stamp_card_id = ${stampCardTableName}.id
         WHERE ${stampCardTableName}.user_id = $1
         ${includeDeleted ? '' : `AND ${stampCardTableName}.deleted = false`}
-        GROUP BY ${stampCardTableName}.id
+        GROUP BY ${stampCardTableName}.id, b.id
         ORDER BY ${stampCardTableName}.created_at DESC
-
       `;
 
       const result = await executor.query(sqlString, [user_id]);
-      return result.rows.map((row) => mapDbRowToStampCard(row));
+      return result.rows.map((row) => ({
+        ...mapDbRowToStampCard(row),
+        business_name: row.business_name,
+      }));
     },
 
     async updateStampCardByID(

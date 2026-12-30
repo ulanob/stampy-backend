@@ -56,3 +56,5 @@ type StampCardUpdateableFields = Pick<
 >;
 
 export type UpdateStampCardInput = Partial<StampCardUpdateableFields>;
+
+export type StampCardListItem = StampCard & { business_name: string };

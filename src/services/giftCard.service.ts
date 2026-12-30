@@ -3,6 +3,7 @@ import {
   GiftCard,
   UpdateGiftCardInput,
   CreateGiftCardRequestBody,
+  GiftCardListItem,
 } from '../models/gift-card.model';
 import { ConflictError, NotFoundError, validateUUID, ValidationError } from '../utils/validators';
 import { Pool } from 'pg';
@@ -21,7 +22,7 @@ import { PrivateBusinessService } from './privateBusiness.service';
 
 export type GiftCardService = {
   createGiftCard(fields: CreateGiftCardRequestBody): Promise<GiftCard>;
-  getAllGiftCardsByUserId(user_id: string, includeDeleted?: boolean): Promise<GiftCard[]>;
+  getAllGiftCardsByUserId(user_id: string, includeDeleted?: boolean): Promise<GiftCardListItem[]>;
   getGiftCardByID(id: string, user_id: string): Promise<GiftCard>;
   updateGiftCardByID(id: string, user_id: string, updates: UpdateGiftCardInput): Promise<GiftCard>;
   deleteGiftCardByID(id: string, user_id: string): Promise<void>;
@@ -163,7 +164,10 @@ export function createGiftCardService(
       }
     },
 
-    async getAllGiftCardsByUserId(user_id: string, includeDeleted = false): Promise<GiftCard[]> {
+    async getAllGiftCardsByUserId(
+      user_id: string,
+      includeDeleted = false,
+    ): Promise<GiftCardListItem[]> {
       validateUUID(user_id);
       await assertExists(() => userDAO.getUserByID(user_id), 'User not found');
 
