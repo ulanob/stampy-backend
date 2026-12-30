@@ -54,3 +54,5 @@ type GiftCardUpdateableFields = Pick<
 >;
 
 export type UpdateGiftCardInput = Partial<GiftCardUpdateableFields>;
+
+export type GiftCardListItem = GiftCard & { business_name: string };

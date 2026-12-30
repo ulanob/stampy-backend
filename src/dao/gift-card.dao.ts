@@ -1,5 +1,10 @@
 import { Pool } from 'pg';
-import { GiftCard, CreateGiftCardInput, UpdateGiftCardInput } from '@/src/models/index.model';
+import {
+  GiftCard,
+  CreateGiftCardInput,
+  UpdateGiftCardInput,
+  GiftCardListItem,
+} from '@/src/models/index.model';
 import { NotificationWindowDays } from '../models/shared.types';
 import { Executor } from './types';
 
@@ -17,7 +22,7 @@ export type GiftCardDAO = {
     user_id: string,
     includeDeleted?: boolean,
     executor?: Executor,
-  ): Promise<GiftCard[]>;
+  ): Promise<GiftCardListItem[]>;
   updateGiftCardByID(
     id: string,
     updates: UpdateGiftCardInput,
@@ -127,19 +132,23 @@ export function createGiftCardDAO(pool: Pool): GiftCardDAO {
       user_id: string,
       includeDeleted: boolean = false,
       executor: Executor = pool,
-    ): Promise<GiftCard[]> {
+    ): Promise<GiftCardListItem[]> {
       const sqlString = `
-        SELECT ${giftCardColumns}, ${currentBalanceExpr}
+        SELECT ${giftCardColumns}, ${currentBalanceExpr}, b.name AS business_name
         FROM ${giftCardTableName}
+        JOIN businesses b ON b.id = ${giftCardTableName}.business_id
         LEFT JOIN gift_card_events e ON e.gift_card_id = ${giftCardTableName}.id
         WHERE ${giftCardTableName}.user_id = $1
         ${includeDeleted ? '' : `AND ${giftCardTableName}.deleted = false`}
-        GROUP BY ${giftCardTableName}.id
+        GROUP BY ${giftCardTableName}.id, b.id
         ORDER BY ${giftCardTableName}.created_at DESC
       `;
 
       const result = await executor.query(sqlString, [user_id]);
-      return result.rows.map((row) => mapDbRowToGiftCard(row));
+      return result.rows.map((row) => ({
+        ...mapDbRowToGiftCard(row),
+        business_name: row.business_name,
+      }));
     },
 
     async updateGiftCardByID(id: string, updates: UpdateGiftCardInput, executor: Executor = pool) {
