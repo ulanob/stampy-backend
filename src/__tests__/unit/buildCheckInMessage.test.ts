@@ -49,3 +49,15 @@ describe('buildCheckInMessage', () => {
     );
   });
 });
+
+describe('buildCheckInMessage subject', () => {
+  it('names the business when known', () => {
+    expect(buildCheckInMessage([gift({})], 'Test Cafe').subject).toBe(
+      'You have cards at Test Cafe',
+    );
+  });
+
+  it('falls back to nearby', () => {
+    expect(buildCheckInMessage([gift({})]).subject).toBe('You have cards nearby');
+  });
+});

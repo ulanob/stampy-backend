@@ -523,6 +523,19 @@ describe('checkInService.checkIn', () => {
       expect(result.notification).toBe(createdNotification);
     });
 
+    it('names the business in the subject', async () => {
+      (stampCardDAO.getAllStampCardsByUserID as any).mockResolvedValue([
+        { ...relevantStampCard, business_name: 'Test Cafe' },
+      ]);
+
+      await service().checkIn(validLocationId, validUserId, now);
+
+      expect(notificationDAO.createNotification).toHaveBeenCalledWith(
+        expect.objectContaining({ subject: 'You have cards at Test Cafe' }),
+        mockClient,
+      );
+    });
+
     it('sets stamp_card_id when exactly one stamp card is included', async () => {
       (giftCardDAO.getAllGiftCardsByUserID as any).mockResolvedValue([]);
 

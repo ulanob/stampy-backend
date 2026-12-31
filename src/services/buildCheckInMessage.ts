@@ -22,7 +22,10 @@ function describeCard(notifiable: NotifiableCard): { noun: string; detail: strin
 }
 
 // Identical descriptions collapse into a count ("2 stamp cards ready to be redeemed").
-export function buildCheckInMessage(eligible: NotifiableCard[]): CheckInMessage {
+export function buildCheckInMessage(
+  eligible: NotifiableCard[],
+  businessName?: string,
+): CheckInMessage {
   const groups = new Map<string, { noun: string; detail: string; count: number }>();
 
   for (const notifiable of eligible) {
@@ -37,5 +40,7 @@ export function buildCheckInMessage(eligible: NotifiableCard[]): CheckInMessage 
     .map(({ noun, detail, count }) => `${count} ${noun}${count > 1 ? 's' : ''} ${detail}`)
     .join(' / ');
 
-  return { subject: 'You have cards nearby', body };
+  const place = businessName ? `at ${businessName}` : 'nearby';
+
+  return { subject: `You have cards ${place}`, body };
 }
