@@ -214,7 +214,10 @@ export function createCheckInService(
 
         if (result.eligible.length === 0) return result;
 
-        const { subject, body } = buildCheckInMessage(result.eligible);
+        const businessName = [...stampCards, ...giftCards].find(
+          (card) => card.business_id === location.business_id,
+        )?.business_name;
+        const { subject, body } = buildCheckInMessage(result.eligible, businessName);
 
         // One notification per business per check-in. Card ids are set only when
         // exactly one card is included, since the row holds a single id of each type.
